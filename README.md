@@ -1,5 +1,5 @@
 <div align="center">
-
+ 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=12,20,24&height=250&section=header&text=KLAUS%20XMD&fontSize=78&fontColor=ffffff&animation=twinkling&fontAlignY=36&desc=The%20Ultimate%20WhatsApp%20Bot%20Experience&descAlignY=58&descSize=18" alt="KLAUS XMD" width="100%"/>
 
 <img src="https://readme-typing-svg.demolab.com?font=Orbitron&weight=900&size=26&duration=2500&pause=800&color=A855F7&center=true&vCenter=true&width=760&lines=Welcome+to+KLAUS+XMD;90%2B+Powerful+Commands;9+Menu+Styles+%7C+Blood+%7C+Neon+%7C+Cyber;Antilink+%26+Antispam+Built-in;Auto+View+%7C+React+%7C+Typing+%7C+Bio+%7C+Online;Deploy+Anywhere+in+Minutes" alt="Typing SVG"/>
