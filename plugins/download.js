@@ -1,6 +1,8 @@
 const yts = require('yt-search');
+const { downloadMediaMessage, normalizeMessageContent } = require('@whiskeysockets/baileys');
 const axios = require('axios');
 const { execFile } = require('child_process');
+const logger = require('../lib/logger');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -8,6 +10,24 @@ const path = require('path');
 const API = 'https://prexzyapis.com';
 const API_KEY = process.env.PREXZY_APIKEY || ''; // only if the provider gives you a key
 const MAX_BYTES = 100 * 1024 * 1024;
+
+// Where YouTube cookies live (set with .setcookies, or put a cookies.txt here yourself)
+const COOKIES_FILE = process.env.YTDLP_COOKIES || path.join(__dirname, '..', 'cookies.txt');
+let memoryCookies = null; // used if the host's disk is read-only
+const DL_MAX_VIDEO_S = 10 * 60;  // longer videos are too big for WhatsApp, so refuse before downloading
+const DL_MAX_AUDIO_S = 20 * 60;
+
+// "⏱️ 3:00\n", or nothing at all when YouTube gave no duration (was printing an empty "⏱️ ")
+const infoDuration = (info) => {
+  const d = info.timestamp || (info.seconds ? fmtDuration(info.seconds) : '');
+  return d ? `⏱️ ${d}\n` : '';
+};
+
+const fmtDuration = (sec) => {
+  sec = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+};
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 /* ── Helpers ────────────────────────────────────────────────── */
@@ -77,16 +97,19 @@ async function runStages(stages, minSize = 10000) {
 
 // What the user sees in chat (full details are in the console log)
 function failText(e) {
-  if (/bot-check/.test(e.message)) {
-    return '❌ YouTube is blocking this bot\'s server right now. The owner needs to add cookies or a proxy (see the logs).';
+  const m = e.message || '';
+  if (/bot-check/.test(m)) {
+    return /soundcloud:/.test(m)
+      ? '❌ YouTube is blocking this bot\'s server, and SoundCloud had no match for this song either. Try the song name with the artist, or the owner can add YouTube cookies (see the logs).'
+      : '❌ YouTube is blocking this bot\'s server right now. The owner needs to add cookies or a proxy (see the logs).';
   }
-  return `❌ Failed: ${e.message.slice(0, 300)}`;
+  return `❌ Failed: ${m.slice(0, 300)}`;
 }
 
 // "Faded (Official Video) [HD]" -> "Faded"
 const cleanTitle = (t = '') => t.replace(/[\(\[][^)\]]*[\)\]]/g, ' ').replace(/\s+/g, ' ').trim() || t;
 
-// Pick a WhatsApp-friendly mimetype from the file's first bytes
+// Pick a WhatsApp-friendly mimetype from the file's first bytes (SoundCloud gives mp3/aac/opus, not always m4a)
 function sniffAudioMime(buf) {
   if (buf.slice(0, 3).toString() === 'ID3' || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) return 'audio/mpeg';
   if (buf.slice(0, 4).toString() === 'OggS') return 'audio/ogg; codecs=opus';
@@ -168,32 +191,50 @@ async function viaYtDlp(url, kind) {
     '-o', path.join(dir, 'out.%(ext)s')
   ];
   // Optional: YouTube cookies (logged-in session), a proxy, or extra yt-dlp flags
-  const cookieFile = [process.env.YTDLP_COOKIES, path.join(__dirname, '..', 'cookies.txt')]
-    .filter(Boolean).find((f) => fs.existsSync(f));
+  const cookieFile = fs.existsSync(COOKIES_FILE) ? COOKIES_FILE : null;
   const cookieB64 = process.env.YTDLP_COOKIES_B64; // for hosts where you can't upload files
-  const haveCookies = !!(cookieB64 || cookieFile);
+  const haveCookies = !!(cookieB64 || cookieFile || memoryCookies);
   if (haveCookies) {
     const copy = path.join(dir, 'cookies.txt'); // yt-dlp rewrites its cookie file, so give it a throwaway copy
-    if (cookieB64) fs.writeFileSync(copy, Buffer.from(cookieB64, 'base64'));
-    else fs.copyFileSync(cookieFile, copy);
+    if (cookieFile) fs.copyFileSync(cookieFile, copy);
+    else if (cookieB64) fs.writeFileSync(copy, Buffer.from(cookieB64, 'base64'));
+    else fs.writeFileSync(copy, memoryCookies);
     base.push('--cookies', copy);
   }
   if (process.env.YTDLP_PROXY) base.push('--proxy', process.env.YTDLP_PROXY);
   if (process.env.YTDLP_ARGS) base.push(...process.env.YTDLP_ARGS.split(/\s+/).filter(Boolean));
 
   // Current yt-dlp needs a JS runtime for YouTube; this bot already has Node
-  const withJs = [...base, '--js-runtimes', `node:${process.execPath}`, url];
-  const withoutJs = [...base, url];
   const opts = { timeout: 180000, maxBuffer: 10 * 1024 * 1024 };
+  const BOT_CHECK = /confirm you.?re not a bot|sign in to confirm/i;
 
-  try {
+  // If YouTube answers with the bot check, retry with other player clients (these need no PO token in current yt-dlp).
+  // It is best-effort: the check is mostly about the server's IP, so it can still fail.
+  const clientSets = /youtu\.?be/.test(url) && !/player_client/.test(process.env.YTDLP_ARGS || '')
+    ? [null, 'tv,web_safari,web_embedded', 'ios_producer,visionos,tv_downgraded']
+    : [null];
+
+  const attempt = async (clients) => {
+    const extra = clients ? ['--extractor-args', `youtube:player_client=${clients}`] : [];
     try {
-      await run(bin, withJs, opts);
+      await run(bin, [...base, ...extra, '--js-runtimes', `node:${process.execPath}`, url], opts);
     } catch (e) {
       // very old yt-dlp doesn't know --js-runtimes
-      if (/no such option/i.test(String(e.stderr || e.message))) await run(bin, withoutJs, opts);
+      if (/no such option/i.test(String(e.stderr || e.message))) await run(bin, [...base, ...extra, url], opts);
       else throw e;
     }
+  };
+
+  try {
+    let lastErr = null;
+    for (const clients of clientSets) {
+      try { await attempt(clients); lastErr = null; break; }
+      catch (e) {
+        lastErr = e;
+        if (!BOT_CHECK.test(String(e.stderr || e.message))) throw e; // a different problem, don't keep retrying
+      }
+    }
+    if (lastErr) throw lastErr;
 
     const files = fs.readdirSync(dir)
       .filter((f) => f !== 'cookies.txt' && !/\.(part|ytdl|temp)$/.test(f))
@@ -203,7 +244,7 @@ async function viaYtDlp(url, kind) {
     return fs.readFileSync(files[0]);
   } catch (e) {
     const raw = String(e.stderr || e.message);
-    if (/confirm you.?re not a bot|sign in to confirm/i.test(raw)) {
+    if (BOT_CHECK.test(raw)) {
       throw new Error(`yt-dlp: bot-check, YouTube blocked this server's IP${haveCookies ? ' (cookies may be expired)' : ' (needs cookies.txt or a proxy)'}`);
     }
     const errLine = raw.split('\n').find((l) => /^ERROR/i.test(l.trim())) || raw.trim().split('\n').slice(-2).join(' ');
@@ -249,10 +290,13 @@ async function getYouTubeMedia(url, kind, query) {
     }
   ];
   if (kind === 'audio' && query) {
-    stages.push(async () => ({
-      buf: await viaYtDlp(`scsearch1:${cleanTitle(query)}`, 'audio'),
-      source: 'soundcloud'
-    }));
+    stages.push(async () => {
+      try {
+        return { buf: await viaYtDlp(`scsearch1:${cleanTitle(query)}`, 'audio'), source: 'soundcloud' };
+      } catch (e) {
+        throw new Error(`soundcloud: ${e.message.replace(/^yt-dlp: /, '')}`);
+      }
+    });
   }
   stages.push(() => viaYtdlCore(url, kind));
   return runStages(stages, kind === 'audio' ? 5000 : 10000); // -> { buf, source? }
@@ -323,7 +367,96 @@ async function getSpotify(url) {
   return { buf, ...meta };
 }
 
+/* ── YouTube cookies: send the file to the bot instead of uploading it to the host ── */
+function parseCookies(text) {
+  const rows = String(text).split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#') || l.startsWith('#HttpOnly_'));
+  const yt = rows.filter((l) => /youtube\.com|google\.com/.test(l) && l.split('\t').length >= 7);
+  const auth = yt.filter((l) => /\t(SAPISID|__Secure-3PSID|__Secure-1PSID|SID|LOGIN_INFO)\t/.test(l));
+  const expiries = auth.map((l) => Number(l.split('\t')[4])).filter((n) => n > 0);
+  return { total: yt.length, auth: auth.length, soonest: expiries.length ? Math.min(...expiries) : 0 };
+}
+
+const cookieCommands = [
+  {
+    command: 'setcookies',
+    aliases: ['ytcookies', 'setcookie'],
+    description: 'Owner: give the bot YouTube cookies (send cookies.txt with this as the caption, or reply to it)',
+    category: 'owner',
+    owner: true,
+    async run({ sock, msg, reply, isOwner, args }) {
+      if (!isOwner) return reply('❌ Owner only.');
+
+      if ((args?.[0] || '').toLowerCase() === 'clear') {
+        memoryCookies = null;
+        try { fs.rmSync(COOKIES_FILE, { force: true }); } catch {}
+        return reply('🧹 YouTube cookies removed.');
+      }
+
+      const content = normalizeMessageContent(msg.message) || {};
+      const ctx = Object.values(content).find((v) => v?.contextInfo)?.contextInfo;
+      const quoted = ctx?.quotedMessage ? normalizeMessageContent(ctx.quotedMessage) : null;
+      const doc = content.documentMessage || quoted?.documentMessage;
+      if (!doc) {
+        return reply(
+          '🍪 *Send the cookies file to the bot*\n\n' +
+          '1. Private browser window → sign in to YouTube (use a spare Google account)\n' +
+          '2. Open youtube.com/robots.txt in that same window\n' +
+          '3. Export cookies.txt with a cookies extension, then close the window\n' +
+          '4. Send the file here with the caption *.setcookies* (or reply to it with *.setcookies*)\n\n' +
+          'Check it with *.cookiestatus*. Delete the file from the chat afterwards.'
+        );
+      }
+
+      try {
+        const source = content.documentMessage
+          ? msg
+          : { message: quoted, key: { remoteJid: msg.key.remoteJid, id: ctx.stanzaId, participant: ctx.participant, fromMe: false } };
+        const buf = await downloadMediaMessage(source, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
+        if (!buf?.length || buf.length > 2 * 1024 * 1024) return reply('❌ That file is empty or too big for a cookies file.');
+
+        const info = parseCookies(buf.toString('utf8'));
+        if (!info.total) return reply('❌ That does not look like a Netscape cookies.txt with YouTube cookies. Export it again from youtube.com.');
+        if (!info.auth) return reply('⚠️ No login cookies found, so you were probably not signed in when exporting. Sign in first, then export again.');
+
+        try { fs.writeFileSync(COOKIES_FILE, buf, { mode: 0o600 }); memoryCookies = null; }
+        catch { memoryCookies = buf; } // read-only host: keep it in memory until restart
+
+        const when = info.soonest ? `\n⏳ Login cookies expire: ${new Date(info.soonest * 1000).toLocaleDateString('en-GB')}` : '';
+        await reply(`✅ YouTube cookies saved (${info.total} cookies, ${info.auth} login).${when}\nTry *.ytmp4* now. Please delete the cookies file from this chat.`);
+      } catch (e) {
+        logger.error(`[setcookies] ${e.message}`);
+        reply(`❌ Could not read that file: ${e.message}`);
+      }
+    }
+  },
+  {
+    command: 'cookiestatus',
+    aliases: ['ytstatus'],
+    description: 'Owner: check the saved YouTube cookies',
+    category: 'owner',
+    owner: true,
+    async run({ reply, isOwner }) {
+      if (!isOwner) return reply('❌ Owner only.');
+      let buf = null;
+      try { buf = fs.readFileSync(COOKIES_FILE); } catch {}
+      buf = buf || memoryCookies;
+      if (!buf) return reply('🍪 No YouTube cookies saved. Use *.setcookies* for instructions.');
+      const info = parseCookies(buf.toString('utf8'));
+      const exp = info.soonest ? new Date(info.soonest * 1000) : null;
+      const expired = exp && exp.getTime() < Date.now();
+      reply(
+        `🍪 *YouTube cookies*\n` +
+        `📦 ${info.total} cookies, ${info.auth} login\n` +
+        `${memoryCookies && !fs.existsSync(COOKIES_FILE) ? '💾 kept in memory only (lost on restart)\n' : ''}` +
+        `${exp ? `⏳ Login cookies ${expired ? '*EXPIRED* on' : 'expire'}: ${exp.toLocaleDateString('en-GB')}` : '⏳ No expiry date found'}`
+      );
+    }
+  }
+];
+
 module.exports = [
+  ...cookieCommands,
+
   /* ═══ 🎬 YTMP4 ═══ */
   {
     command: 'ytmp4',
@@ -339,8 +472,16 @@ module.exports = [
       try { info = await yts({ videoId: id }); }
       catch { return reply('❌ Could not fetch video info.'); }
 
+      if (info.seconds > DL_MAX_VIDEO_S) {
+        return reply(
+          `⏱️ That video is *${fmtDuration(info.seconds)}* long.\n` +
+          `I can only download videos up to ${fmtDuration(DL_MAX_VIDEO_S)} (WhatsApp's size limit).\n\n` +
+          `💡 Try a shorter video, or use *.play* for audio (up to ${fmtDuration(DL_MAX_AUDIO_S)}).`
+        );
+      }
+
       await trySendImage(sock, from, info.thumbnail,
-        `🎬 *${info.title}*\n⏱️ ${info.timestamp}\n\n_Downloading video..._`, msg);
+        `🎬 *${info.title}*\n${infoDuration(info)}\n_Downloading video..._`, msg);
 
       try {
         const { buf } = await getYouTubeMedia(`https://youtube.com/watch?v=${id}`, 'video');
@@ -372,8 +513,15 @@ module.exports = [
       } catch { return reply('❌ Search failed.'); }
       if (!info) return reply('❌ Not found.');
 
+      if (info.seconds > DL_MAX_AUDIO_S) {
+        return reply(
+          `⏱️ *${info.title}* is *${fmtDuration(info.seconds)}* long.\n` +
+          `I can only send audio up to ${fmtDuration(DL_MAX_AUDIO_S)} (WhatsApp's size limit). Try a shorter track.`
+        );
+      }
+
       await trySendImage(sock, from, info.thumbnail,
-        `🎧 *${info.title}*\n⏱️ ${info.timestamp}\n👤 ${info.author.name}\n\n_Downloading audio..._`, msg);
+        `🎧 *${info.title}*\n${infoDuration(info)}${info.author?.name ? `👤 ${info.author.name}\n` : ''}\n_Downloading audio..._`, msg);
 
       try {
         const { buf, source } = await getYouTubeMedia(info.url, 'audio', info.title);
