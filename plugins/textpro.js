@@ -1,10 +1,9 @@
 const axios = require('axios');
 
 const API = 'https://apix.wolvarex.com';
-const KEY = process.env.WOLVAREX_KEY || 'wxa_f_2fca8d14eb';
-const api = (path) => `${API}${path}${path.includes('?') ? '&' : '?'}key=${KEY}`;
+const KEY = process.env.WOLVAREX_KEY; // set this in your env, never hardcode it
+const api = (path) => `${API}${path}${path.includes('?') ? '&' : '?'}key=${encodeURIComponent(KEY || '')}`;
 
-// All 109 effects from the API
 const EFFECTS = [
   'alien-glow','neon-blue','neon-pink','neon-purple','neon-red','neon-gold',
   'neon-cyan','neon-orange','neon-white','3d-outline','3d-blue','3d-red',
@@ -28,136 +27,63 @@ const EFFECTS = [
 ];
 
 const PAGE_SIZE = 30;
+const MAX_TEXT = 100;
 
-module.exports = [
-  {
-    command: 'textpro',
-    aliases: ['tp', 'textpro2'],
-    description: 'TextPro - 109 text effects',
-    category: 'text',
-    async run({ sock, msg, from, reply, args }) {
-      const effect = args[0]?.toLowerCase();
-      const text = args.slice(1).join(' ').trim();
-      const page = parseInt(args[0]) || 1;
+/* ── turn an HTTP status into a message a human can act on ── */
+function explain(status, body) {
+  const detail = body?.error || body?.message || '';
+  const base =
+    status === 401 || status === 403 ? 'API key rejected (invalid, expired or blocked)'
+    : status === 404 ? 'Endpoint or effect not found'
+    : status === 429 ? 'Rate limit reached, try again later'
+    : status >= 500 ? 'Wolvarex server error'
+    : 'Request rejected';
+  return `${base} [HTTP ${status}]${detail ? `: ${detail}` : ''}`;
+}
 
-      // No args → show effect list
-      if (!effect) {
-        return showList(sock, from, msg, reply, 1);
-      }
+/* ── call the API and always return an image Buffer ── */
+async function generate(effect, text) {
+  if (!KEY) throw new Error('WOLVAREX_KEY is not set in the bot environment');
 
-      // If first arg is a number → pagination
-      if (!isNaN(page) && !text) {
-        return showList(sock, from, msg, reply, page);
-      }
+  const res = await axios.get(
+    api(`/api/textpro/generate?effect=${encodeURIComponent(effect)}&text=${encodeURIComponent(text)}`),
+    { timeout: 30000, responseType: 'arraybuffer', validateStatus: () => true }
+  );
 
-      // `list` keyword
-      if (effect === 'list' || effect === 'help') {
-        return showList(sock, from, msg, reply, 1);
-      }
+  const type = String(res.headers['content-type'] || '');
+  if (res.status < 300 && type.startsWith('image/')) return Buffer.from(res.data); // API returned the image itself
 
-      // Validate effect
-      if (!EFFECTS.includes(effect)) {
-        const suggestions = EFFECTS.filter(e => e.includes(effect.split('-')[0])).slice(0, 5);
-        return reply(
-          `❌ *Unknown effect:* \`${effect}\`\n\n` +
-          (suggestions.length ? `💡 Try: ${suggestions.join(', ')}\n\n` : '') +
-          `📋 Use \`.textpro list\` to see all 109 effects`
-        );
-      }
+  let body = {};
+  try { body = JSON.parse(Buffer.from(res.data).toString('utf8')); } catch { /* not JSON */ }
 
-      if (!text) {
-        return reply(`✏️ Example: \`.textpro ${effect} Hello World\``);
-      }
+  if (res.status >= 400) throw new Error(explain(res.status, body));
 
-      if (text.length > 100) {
-        return reply('❌ Text too long. Max 100 characters.');
-      }
+  let url = body?.imageUrl || body?.result?.url || body?.result?.imageUrl || body?.url;
+  if (!url) throw new Error(body?.error || body?.message || 'API returned no image');
+  if (url.startsWith('/')) url = API + url; // relative path
 
-      await reply(`🎨 *Generating ${effect}...*`);
+  const img = await axios.get(url, { responseType: 'arraybuffer', timeout: 30000 });
+  return Buffer.from(img.data);
+}
 
-      try {
-        const { data } = await axios.get(
-          api(`/api/textpro/generate?effect=${encodeURIComponent(effect)}&text=${encodeURIComponent(text)}`),
-          { timeout: 30000 }
-        );
+async function run(effect, text, { sock, msg, from, reply }, tag) {
+  await reply(`🎨 *Generating ${effect}...*`);
+  try {
+    const image = await generate(effect, text);
+    await sock.sendMessage(from, {
+      image,
+      caption: `🎨 *${effect}*\n\n✏️ ${text}\n\n> _KLAUS XMD TextPro_`
+    }, { quoted: msg });
+  } catch (e) {
+    const code = e.code ? ` (${e.code})` : '';
+    console.error(`[textpro:${tag}] ${effect}:`, e.message, e.code || '');
+    reply(`❌ Generation failed: ${e.message}${code}`);
+  }
+}
 
-        const imageUrl = data?.imageUrl || data?.result?.url || data?.url;
-        if (!imageUrl) throw new Error(data?.error || 'No image returned');
-
-        await sock.sendMessage(from, {
-          image: { url: imageUrl },
-          caption: `🎨 *${effect}*\n\n✏️ ${text}\n\n> _KLAUS XMD TextPro_`
-        }, { quoted: msg });
-      } catch (e) {
-        reply(`❌ Generation failed: ${e.message}`);
-      }
-    }
-  },
-
-  // Quick shortcuts for popular effects
-  ...[
-    { effect: 'neon-blue', cmd: 'neonblue' },
-    { effect: 'neon-pink', cmd: 'neonpink' },
-    { effect: 'neon-purple', cmd: 'neonpurple' },
-    { effect: 'neon-red', cmd: 'neonred' },
-    { effect: 'fire', cmd: 'firetext' },
-    { effect: 'matrix', cmd: 'matrix' },
-    { effect: 'horror', cmd: 'horror' },
-    { effect: 'glitter-gold', cmd: 'glitter' },
-    { effect: '3d-blue', cmd: '3d' },
-    { effect: 'chrome', cmd: 'chrome' },
-    { effect: 'vintage', cmd: 'vintage' },
-    { effect: 'futuristic', cmd: 'futuristic' },
-    { effect: 'frost', cmd: 'frost' },
-    { effect: 'gradient', cmd: 'gradient' },
-    { effect: 'comic-pop', cmd: 'comic' },
-    { effect: 'graffiti', cmd: 'graffiti' },
-    { effect: 'watercolor', cmd: 'watercolor' },
-    { effect: 'glass', cmd: 'glass' },
-    { effect: 'sci-fi', cmd: 'scifi' },
-    { effect: 'alien-glow', cmd: 'alien' },
-    { effect: 'matrix-blue', cmd: 'matrixblue' },
-    { effect: 'glitter-pink', cmd: 'glitterpink' },
-    { effect: 'glitter-red', cmd: 'glitterred' },
-    { effect: '3d-red', cmd: '3dred' },
-    { effect: '3d-green', cmd: '3dgreen' },
-    { effect: 'gold-chrome', cmd: 'gold' },
-    { effect: 'ice-fire', cmd: 'icefire' },
-    { effect: 'lava', cmd: 'lava' },
-    { effect: 'pixel', cmd: 'pixel' },
-    { effect: 'elegant', cmd: 'elegant' }
-  ].map(({ effect, cmd }) => ({
-    command: cmd,
-    description: `TextPro - ${effect} effect`,
-    category: 'text',
-    async run({ sock, msg, from, reply, text }) {
-      if (!text) return reply(`✏️ Example: \`.${cmd} Hello World\``);
-      if (text.length > 100) return reply('❌ Text too long. Max 100 characters.');
-
-      await reply(`🎨 *Generating ${effect}...*`);
-      try {
-        const { data } = await axios.get(
-          api(`/api/textpro/generate?effect=${encodeURIComponent(effect)}&text=${encodeURIComponent(text)}`),
-          { timeout: 30000 }
-        );
-        const imageUrl = data?.imageUrl || data?.result?.url || data?.url;
-        if (!imageUrl) throw new Error(data?.error || 'No image');
-
-        await sock.sendMessage(from, {
-          image: { url: imageUrl },
-          caption: `🎨 *${effect}*\n\n✏️ ${text}`
-        }, { quoted: msg });
-      } catch (e) {
-        reply(`❌ Failed: ${e.message}`);
-      }
-    }
-  }))
-];
-
-async function showList(sock, from, msg, reply, page = 1) {
+async function showList(sock, from, msg, page = 1) {
   const totalPages = Math.ceil(EFFECTS.length / PAGE_SIZE);
-  if (page < 1) page = 1;
-  if (page > totalPages) page = totalPages;
+  page = Math.min(Math.max(page, 1), totalPages);
 
   const start = (page - 1) * PAGE_SIZE;
   const slice = EFFECTS.slice(start, start + PAGE_SIZE);
@@ -165,26 +91,18 @@ async function showList(sock, from, msg, reply, page = 1) {
   let txt = `🎨 *TEXTPRO EFFECTS* (${EFFECTS.length} total)\n`;
   txt += `━━━━━━━━━━━━━━━━━━\n`;
   txt += `📄 Page *${page}/${totalPages}*\n\n`;
-
-  slice.forEach((e, i) => {
-    txt += `*${start + i + 1}.* ${e}\n`;
-  });
-
+  slice.forEach((e, i) => { txt += `*${start + i + 1}.* ${e}\n`; });
   txt += `\n━━━━━━━━━━━━━━━━━━\n`;
   txt += `💡 Usage: \`.textpro <effect> <text>\`\n`;
-  txt += `📄 Next page: \`.textpro ${page + 1}\`\n`;
   txt += `⚡ Shortcuts: \`.neonblue\`, \`.firetext\`, \`.matrix\` etc.\n`;
   txt += `\n> _Powered by Wolvarex API_`;
-
-  if (page < totalPages) {
-    txt += `\n\n📌 *Next 30 effects:* \`.textpro ${page + 1}\``;
-  }
+  if (page < totalPages) txt += `\n\n📌 *Next ${PAGE_SIZE} effects:* \`.textpro ${page + 1}\``;
 
   await sock.sendMessage(from, {
     text: txt,
     contextInfo: {
       externalAdReply: {
-        title: 'TextPro — 109 Text Effects',
+        title: `TextPro — ${EFFECTS.length} Text Effects`,
         body: `Page ${page}/${totalPages} · Powered by Wolvarex`,
         thumbnailUrl: 'https://files.catbox.moe/lusgnl.jpg',
         mediaType: 1
@@ -192,3 +110,58 @@ async function showList(sock, from, msg, reply, page = 1) {
     }
   }, { quoted: msg });
 }
+
+const SHORTCUTS = [
+  ['neon-blue', 'neonblue'], ['neon-pink', 'neonpink'], ['neon-purple', 'neonpurple'], ['neon-red', 'neonred'],
+  ['fire', 'firetext'], ['matrix', 'matrix'], ['horror', 'horror'], ['glitter-gold', 'glitter'],
+  ['3d-blue', '3d'], ['chrome', 'chrome'], ['vintage', 'vintage'], ['futuristic', 'futuristic'],
+  ['frost', 'frost'], ['gradient', 'gradient'], ['comic-pop', 'comic'], ['graffiti', 'graffiti'],
+  ['watercolor', 'watercolor'], ['glass', 'glass'], ['sci-fi', 'scifi'], ['alien-glow', 'alien'],
+  ['matrix-blue', 'matrixblue'], ['glitter-pink', 'glitterpink'], ['glitter-red', 'glitterred'],
+  ['3d-red', '3dred'], ['3d-green', '3dgreen'], ['gold-chrome', 'gold'], ['ice-fire', 'icefire'],
+  ['lava', 'lava'], ['pixel', 'pixel'], ['elegant', 'elegant']
+];
+
+module.exports = [
+  {
+    command: 'textpro',
+    aliases: ['tp', 'textpro2'],
+    description: `TextPro - ${EFFECTS.length} text effects`,
+    category: 'text',
+    async run(ctx) {
+      const { sock, msg, from, reply, args } = ctx;
+      const first = String(args[0] || '').toLowerCase();
+      const text = args.slice(1).join(' ').trim();
+
+      // no args, "list", "help" or a plain page number (digits only) -> show the list
+      if (!first || first === 'list' || first === 'help') return showList(sock, from, msg, 1);
+      if (/^\d+$/.test(first) && !text) return showList(sock, from, msg, parseInt(first, 10));
+
+      if (!EFFECTS.includes(first)) {
+        const suggestions = EFFECTS.filter((e) => e.includes(first.split('-')[0])).slice(0, 5);
+        return reply(
+          `❌ *Unknown effect:* \`${first}\`\n\n` +
+          (suggestions.length ? `💡 Try: ${suggestions.join(', ')}\n\n` : '') +
+          `📋 Use \`.textpro list\` to see all ${EFFECTS.length} effects`
+        );
+      }
+
+      if (!text) return reply(`✏️ Example: \`.textpro ${first} Hello World\``);
+      if (text.length > MAX_TEXT) return reply(`❌ Text too long. Max ${MAX_TEXT} characters.`);
+
+      return run(first, text, ctx, 'textpro');
+    }
+  },
+
+  ...SHORTCUTS.map(([effect, cmd]) => ({
+    command: cmd,
+    description: `TextPro - ${effect} effect`,
+    category: 'text',
+    async run(ctx) {
+      const text = String(ctx.text || '').trim();
+      if (!text) return ctx.reply(`✏️ Example: \`.${cmd} Hello World\``);
+      if (text.length > MAX_TEXT) return ctx.reply(`❌ Text too long. Max ${MAX_TEXT} characters.`);
+      return run(effect, text, ctx, cmd);
+    }
+  }))
+];
