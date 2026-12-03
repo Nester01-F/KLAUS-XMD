@@ -30,9 +30,14 @@ const isOwnerCtx = ({ isOwner, msg, config, sender }) =>
   !!(isOwner || msg?.key?.fromMe || (sender && ownerNumbers(config).includes(digits(sender))));
 
 /* ── settings ── */
-const DEFAULT_EMOJI = '❤️';
-const DEFAULT_POOL = ['❤️', '🔥', '💯', '😍', '👏'];
-const MAX_POOL = 20;
+const DEFAULT_POOL = [
+  '❤️', '🔥', '💯', '😍', '👏', '😂', '🥰', '😎', '🤩', '👍', '🙌', '💪', '✨', '🎉',
+  '💖', '😁', '🤝', '🙏', '😮', '💙', '💚', '💜', '🧡', '⚡', '🌟', '👌', '🤗', '😇', '🥳', '💫'
+];
+const MAX_POOL = 30;
+
+// keys that lib/automation.js may force ON (see FORCE_ALWAYS_ON there)
+const forcedKeys = () => (lib.FORCE_ALWAYS_ON && Array.isArray(lib.ALWAYS_ON_KEYS) ? lib.ALWAYS_ON_KEYS : []);
 
 const TOGGLES = {
   alwaysonline:   { label: '🟢 Always Online', aliases: ['alwayson'] },
@@ -60,16 +65,20 @@ const splitEmojis = (s = '') =>
     (m) => m[0]
   );
 
+// Settings as the bot really uses them (lib applies the always-on override when it is available)
 const getSafe = async () => {
-  const b = await getBot();
+  const b = typeof lib.getEffectiveSettings === 'function'
+    ? (await lib.getEffectiveSettings()) || {}
+    : await getBot();
   return {
     ...b,
-    statusEmoji: b.statusEmoji || DEFAULT_EMOJI,
+    statusEmoji: b.statusEmoji || '', // empty = random emoji each time
     reactEmojis: Array.isArray(b.reactEmojis) && b.reactEmojis.length ? b.reactEmojis : DEFAULT_POOL
   };
 };
 
 const flag = (v) => (v ? 'ON ✅' : 'OFF ❌');
+const emojiLabel = (e) => e || '🎲 random';
 const firstArg = ({ args, text }) => (args && args.length ? args[0] : String(text || '').trim().split(/\s+/)[0]);
 
 // Calls a lib helper if it exists. If it does not, remember its name so we can tell the owner.
@@ -82,6 +91,10 @@ function makeCaller(notes) {
 const notesText = (notes) =>
   notes.length
     ? `\n\n⚠️ Setting saved, but *lib/automation.js is outdated* (missing: ${[...new Set(notes)].join(', ')}). Replace it with the new version and restart the bot.`
+    : '';
+const forcedText = (keys, mode) =>
+  !mode && keys.some((k) => forcedKeys().includes(k))
+    ? '\n\n📌 Note: this feature is set to *always on* in lib/automation.js (FORCE_ALWAYS_ON = true), so it stays active.'
     : '';
 
 /* ── one command per toggle ── */
@@ -110,7 +123,7 @@ const builder = (key, { label, aliases }) => ({
         else await call('stopAlwaysOnline', sock, true); // also flips presence to offline
       }
 
-      reply(`${label} is now *${mode ? 'ENABLED ✅' : 'DISABLED ❌'}*${notesText(notes)}`);
+      reply(`${label} is now *${mode ? 'ENABLED ✅' : 'DISABLED ❌'}*${forcedText([key], mode)}${notesText(notes)}`);
     } catch (e) {
       console.error(`[automation:${key}]`, e);
       reply(`❌ Could not change *${key}*: ${e.message}`);
@@ -138,10 +151,11 @@ module.exports = [
         return reply(
 `📡 *AUTO STATUS*
 👁️ View  : *${flag(b.autoview)}*
-😀 React : *${flag(b.statusreact)}* (${b.statusEmoji})
+😀 React : *${flag(b.statusreact)}* (${emojiLabel(b.statusEmoji)})
 
 Usage: .autostatus on | off
-Change the emoji: .statusemoji 🔥`
+Fixed emoji: .statusemoji 🔥
+Random emoji: .statusemoji random`
         );
       }
 
@@ -149,7 +163,7 @@ Change the emoji: .statusemoji 🔥`
       try {
         await setBot({ autoview: mode, statusreact: mode });
         await makeCaller(notes)('attachAutomation', sock);
-        reply(`📡 Auto status (view + react) is now *${mode ? 'ENABLED ✅' : 'DISABLED ❌'}*${notesText(notes)}`);
+        reply(`📡 Auto status (view + react) is now *${mode ? 'ENABLED ✅' : 'DISABLED ❌'}*${forcedText(['autoview', 'statusreact'], mode)}${notesText(notes)}`);
       } catch (e) {
         console.error('[automation:autostatus]', e);
         reply(`❌ Could not change auto status: ${e.message}`);
@@ -159,17 +173,24 @@ Change the emoji: .statusemoji 🔥`
 
   {
     command: 'statusemoji',
-    description: 'Set status reaction emoji',
+    description: 'Set status reaction emoji (or "random")',
     category: 'automation',
     owner: true,
     async run(ctx) {
       const { reply, text } = ctx;
       if (!isOwnerCtx(ctx)) return reply('❌ Owner only.');
       const b = await getSafe();
-      if (!String(text || '').trim()) {
-        return reply(`😀 Current emoji: *${b.statusEmoji}*\nUsage: .statusemoji ❤️`);
+      const t = String(text || '').trim();
+      if (!t) {
+        return reply(`😀 Current emoji: *${emojiLabel(b.statusEmoji)}*\nUsage: .statusemoji ❤️\nBack to random: .statusemoji random`);
       }
-      const [emoji] = splitEmojis(text); // WhatsApp reactions take a single emoji
+      if (['random', 'reset', 'default', 'off'].includes(t.toLowerCase())) {
+        try {
+          await setBot({ statusEmoji: '' });
+          return reply('✅ Status reactions now use a *random emoji* each time.');
+        } catch (e) { return reply(`❌ Could not save: ${e.message}`); }
+      }
+      const [emoji] = splitEmojis(t); // WhatsApp reactions take a single emoji
       if (!emoji) return reply('❌ Send a valid emoji, e.g. *.statusemoji 🔥*');
       try {
         await setBot({ statusEmoji: emoji });
@@ -191,7 +212,7 @@ Change the emoji: .statusemoji 🔥`
         return reply(`🎨 Current pool: *${b.reactEmojis.join(' ')}*\nUsage: .reactemojis ❤️ 🔥 💯`);
       }
       const emojis = splitEmojis(text).slice(0, MAX_POOL);
-      if (!emojis.length) return reply('❌ Send at least one valid emoji, e.g. *.reactemojis ❤️ 🔥 💯*');
+      if (emojis.length < 2) return reply('❌ Send at least two emojis for variety, e.g. *.reactemojis ❤️ 🔥 💯*');
       try {
         await setBot({ reactEmojis: emojis });
         reply(`✅ React emoji pool set to: ${emojis.join(' ')}`);
@@ -248,7 +269,7 @@ Change the emoji: .statusemoji 🔥`
 🎵 AutoBio        : *${flag(b.autobio)}*
 🛡️ AutoBlock      : *${flag(b.autoblock)}*
 😀 StatusReact    : *${flag(b.statusreact)}*
-😀 StatusEmoji    : *${b.statusEmoji}*
+😀 StatusEmoji    : *${emojiLabel(b.statusEmoji)}*
 🎨 React pool     : *${b.reactEmojis.join(' ')}*
 📡 Status listener: *${listener}*
 🔧 Helper files   : ${helper}
