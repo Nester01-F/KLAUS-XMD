@@ -14,9 +14,9 @@ const IMAGES = {
 
 /* ═══════════════ FONTS (unicode letter styles) ═══════════════ */
 const FONTS = {
-  sans:    { up: 0x1d5d4, lo: 0x1d5ee },  // 𝗔𝗕𝗖 𝗮𝗯𝗰
-  fraktur: { up: 0x1d56c, lo: 0x1d586 },  // 𝕬𝕭𝕮 𝖆𝖇𝖈
-  script:  { up: 0x1d4d0, lo: 0x1d4ea }   // 𝓐𝓑𝓒 𝓪𝓫𝓬
+  sans:    { up: 0x1d5d4, lo: 0x1d5ee },
+  fraktur: { up: 0x1d56c, lo: 0x1d586 },
+  script:  { up: 0x1d4d0, lo: 0x1d4ea }
 };
 
 const font = (name) => (text) =>
@@ -25,12 +25,12 @@ const font = (name) => (text) =>
     const f = FONTS[name] || FONTS.sans;
     if (x >= 65 && x <= 90) return String.fromCodePoint(f.up + x - 65);
     if (x >= 97 && x <= 122) return String.fromCodePoint(f.lo + x - 97);
-    return String.fromCodePoint(0x1d7ec + x - 48); // digits: bold sans for every font
+    return String.fromCodePoint(0x1d7ec + x - 48);
   });
 
 const bold = font('sans');
 
-/* ═══════════════ THEMES (switch with .menustyle) ═══════════════ */
+/* ═══════════════ THEMES ═══════════════ */
 const THEMES = {
   blood: {
     label: 'Blood', hero: '🩸', title: 'fraktur', labelFont: 'fraktur', catIcon: '🩸',
@@ -101,12 +101,11 @@ async function getTheme() {
   return { name, T: THEMES[name] || THEMES.cyber };
 }
 
-// Builds the layout helpers for one theme
 function makeUI(T) {
   const ui = {
     T,
     kv: (k, v) => `${bold(k)} ${T.kv} ${v}`,
-    h: (t) => font(T.labelFont || 'sans')(t), // heading font (bold sans, or bold gothic for Blood)
+    h: (t) => font(T.labelFont || 'sans')(t),
     spaced: (t) => font(T.title)(String(t).toUpperCase().split('').join(' ')),
     banner: (title, emoji = '⚡') => {
       const e = T.plain ? '' : emoji;
@@ -196,11 +195,39 @@ async function fetchFirst(urls, t = 8000) {
   return null;
 }
 
-async function send(sock, from, key, caption) {
+/* ═══════════════ SEND IMAGE ═══════════════ */
+async function send(sock, from, key, caption, withGroupButton = false) {
   const buf = await fetchFirst(IMAGES[key] || []);
+
+  const contextInfo = withGroupButton ? {
+    externalAdReply: {
+      title: '📢 Join KLAUS XMD Community',
+      body: 'Tap to open the WhatsApp group',
+      sourceUrl: GROUP_LINK,
+      mediaType: 1,
+      renderLargerThumbnail: false
+    }
+  } : undefined;
+
   if (buf) {
-    try { await sock.sendMessage(from, { image: buf, caption }); return; } catch {}
+    try {
+      await sock.sendMessage(from, {
+        image: buf,
+        caption,
+        ...(contextInfo ? { contextInfo } : {})
+      });
+      return;
+    } catch (e) {
+      console.warn('[ui] image with context failed:', e.message);
+      try {
+        await sock.sendMessage(from, { image: buf, caption });
+        return;
+      } catch (e2) {
+        console.warn('[ui] image plain failed:', e2.message);
+      }
+    }
   }
+
   await sock.sendMessage(from, { text: caption });
 }
 
@@ -218,10 +245,9 @@ const CATS = {
 };
 const catInfo = (c) => CATS[c] || ['📦', c.toUpperCase()];
 
-// One category, one command per line:  ┃ ⮞ .play
 const catBlock = (ui, cat, cmds, prefix) => {
   const [emoji, label] = catInfo(cat);
-  const icon = ui.T.catIcon !== undefined ? ui.T.catIcon : emoji; // some themes use one icon for every category
+  const icon = ui.T.catIcon !== undefined ? ui.T.catIcon : emoji;
   return ui.tree(
     `${icon ? `${icon} ` : ''}${ui.h(label)} ${ui.T.dot} ${cmds.length}`,
     cmds.map((c) => `${ui.T.arrow} ${prefix}${c}`)
@@ -249,7 +275,7 @@ module.exports = [
         (cats[c] = cats[c] || []).push(n);
       }
 
-      /* Drill-down: .menu download  (adds a description after each command) */
+      /* Drill-down */
       if (text?.trim()) {
         const cat = text.trim().toLowerCase();
         const list = (cats[cat] || []).sort();
@@ -261,7 +287,8 @@ module.exports = [
           const d = plugins.get(c)?.description;
           return d ? `${T.arrow} ${prefix}${c} ─ ${d}` : `${T.arrow} ${prefix}${c}`;
         });
-        return send(sock, from, 'menu', `${ui.panel(emoji, label, rows)}\n\n🔗 ${GROUP_LINK}`);
+        const caption = `${ui.panel(emoji, label, rows)}\n\n👇 Tap below to join our group.`;
+        return send(sock, from, 'menu', caption, true);
       }
 
       /* Full menu */
@@ -296,11 +323,10 @@ module.exports = [
 `${T.bar}
 💡 ${bold(`${prefix}menu <category>`)} ${T.arrow} descriptions
 🎨 ${bold(`${prefix}menustyle`)} ${T.arrow} change the look
-📢 ${bold('Join us')} ${T.arrow} ${GROUP_LINK}
 ${T.barEnd}
 _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
 
-      await send(sock, from, 'menu', [header, system, profile, ...blocks, footer].join('\n\n'));
+      await send(sock, from, 'menu', [header, system, profile, ...blocks, footer].join('\n\n'), true);
     }
   },
 
@@ -317,7 +343,6 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
       const pick = (args?.[0] || '').toLowerCase();
       const { name } = await getTheme();
 
-      // .menustyle preview -> a small sample of every style in one message
       if (pick === 'preview') {
         const samples = Object.entries(THEMES).map(([key, T]) => {
           const ui = makeUI(T);
@@ -362,7 +387,7 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
         `🏅 ${ui.kv('Rank', bold(userRank(myCmds)))} ${T.dot} ${myCmds} used`
       ])}\n\n_${botName} ${T.dot} ${config.ownerName || 'Warrior Felix'}_`;
 
-      await send(sock, from, 'alive', t);
+      await send(sock, from, 'alive', t, true);
     }
   },
 
@@ -399,7 +424,7 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
         `⏲️ ${ui.kv('Minutes', Math.floor((s % 3600) / 60))}`,
         `⏳ ${ui.kv('Seconds', s % 60)}`
       ])}\n\n_${config.botName || 'KLAUS XMD'}_`;
-      await send(sock, from, 'alive', t);
+      await send(sock, from, 'alive', t, true);
     }
   },
 
@@ -419,7 +444,7 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
         `🍴 ${p}fork`,
         `🐞 ${p}issues`
       ])}\n\n_${config.ownerName || 'Warrior Felix'}_`;
-      await send(sock, from, 'repo', t);
+      await send(sock, from, 'repo', t, true);
     }
   },
 
