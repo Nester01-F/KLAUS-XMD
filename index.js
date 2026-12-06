@@ -31,8 +31,6 @@ const qrcode = require('qrcode-terminal');
 
 const config = require('./config');
 
-// Guard: if the session ID was pasted into the session-NAME setting, the "folder name"
-// would be thousands of characters long (ENAMETOOLONG). Detect it and use a normal folder.
 let misplacedSession = null;
 if (String(config.sessionName || '').length > 60) {
   misplacedSession = String(config.sessionName);
@@ -41,30 +39,28 @@ if (String(config.sessionName || '').length > 60) {
 const logger = require('./lib/logger');
 
 const database = require('./lib/database');
-const { loadDB, bumpStat } = database;
-// Fallback so a missing export can never crash command handling
+const { loadDB, bumpStat, getBot } = database;
 const addCommandUse = database.addCommandUse || (() => {});
 const { guardMessage } = require('./lib/guard');
 const { handleGroupParticipants } = require('./lib/events');
 const { restoreSession, exportSession } = require('./lib/session');
 const {
   autoViewStatus, autoReactCommand, autoRead, autoTyping,
-  startAutoBio, autoBlockCheck
+  startAutoBio, autoBlockCheck, saveStatus
 } = require('./lib/automation');
 const { handleCall } = require('./lib/callHandler');
-const { saveStatus } = require('./lib/statusSaver');
+const { saveStatus: saveStatusLegacy } = require('./lib/statusSaver');
 
 const plugins = new Map();
-const aliasMap = new Map(); // alias -> plugin (so .help works for .menu, etc.)
+const aliasMap = new Map();
 let reconnectAttempts = 0;
 let startTime = Date.now();
 
-// Login choice is asked ONCE, before any socket exists
-let loginChoice = null;   // '1' = QR, '2' = pairing code
+let loginChoice = null;
 let pairingPhone = null;
 let sessionRestored = false;
 
-/* ---------- Restore a creds-only SESSION_ID into <session>/creds.json ---------- */
+/* ---------- Restore SESSION_ID ---------- */
 function restoreCredsFromEnv(dir) {
   const credsFile = path.join(dir, 'creds.json');
   if (fs.existsSync(credsFile)) return;
@@ -73,12 +69,10 @@ function restoreCredsFromEnv(dir) {
   if (!id) return;
   try {
     const text = Buffer.from(id, 'base64').toString('utf8');
-    JSON.parse(text); // only accept valid creds JSON
+    JSON.parse(text);
     fs.writeFileSync(credsFile, text);
     logger.info('Session restored from SESSION_ID');
-  } catch {
-    // not a creds-only ID: the legacy restoreSession() may still handle it
-  }
+  } catch {}
 }
 
 /* ---------- Load plugins ---------- */
@@ -112,9 +106,7 @@ function question(text) {
 /* ---------- Keep-alive ---------- */
 function startKeepAlive(sock) {
   const pingTimer = setInterval(() => {
-    try {
-      if (sock.ws && typeof sock.ws.ping === 'function') sock.ws.ping();
-    } catch {}
+    try { if (sock.ws && typeof sock.ws.ping === 'function') sock.ws.ping(); } catch {}
   }, 20 * 1000);
 
   const presenceTimer = setInterval(() => {
@@ -151,22 +143,17 @@ async function sendWithFallback(sock, jid, caption) {
     if (caption.length <= 1000) {
       await sock.sendMessage(jid, { image: { url: config.images.alive }, caption });
     } else {
-      // Long cards go as image + separate text so WhatsApp never cuts them off
       await sock.sendMessage(jid, { image: { url: config.images.alive } });
       await sock.sendMessage(jid, { text: caption });
     }
   } catch (e) {
     logger.warn('Alive image failed, sending text instead: ' + e.message);
-    try {
-      await sock.sendMessage(jid, { text: caption });
-    } catch (e2) {
-      logger.error('Connected message failed: ' + e2.message);
-    }
+    try { await sock.sendMessage(jid, { text: caption }); } catch (e2) { logger.error('Connected message failed: ' + e2.message); }
   }
 }
 
 async function sendConnectedMessage(sock) {
-  if (connectedMessageSent) return; // once per start, not on every reconnect
+  if (connectedMessageSent) return;
   connectedMessageSent = true;
 
   const up = Math.floor((Date.now() - startTime) / 1000);
@@ -204,8 +191,6 @@ async function startBot() {
     logger.info(`Created session folder: ${sessionPath}`);
   }
 
-  // Only restore on the first start, never on reconnects
-  // (a restart right after pairing must not overwrite the new login)
   if (!sessionRestored) {
     restoreCredsFromEnv(sessionPath);
     if (!fs.existsSync(path.join(sessionPath, 'creds.json'))) {
@@ -216,8 +201,6 @@ async function startBot() {
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
 
-  // Ask login questions BEFORE creating the socket
-  // On a host with no keyboard (Heroku etc.) we can't ask questions: fail loudly instead of hanging
   if (!state.creds.registered && !process.stdin.isTTY) {
     logger.error('No valid session found. SESSION_ID is missing, wrong, or restoreSession() did not write creds.json. Exiting.');
     process.exit(1);
@@ -232,11 +215,8 @@ async function startBot() {
   }
 
   let version;
-  try {
-    ({ version } = await fetchLatestBaileysVersion());
-  } catch (e) {
-    logger.warn('Could not fetch latest version, using Baileys default: ' + e.message);
-  }
+  try { ({ version } = await fetchLatestBaileysVersion()); }
+  catch (e) { logger.warn('Could not fetch latest version, using Baileys default: ' + e.message); }
 
   const sock = makeWASocket({
     ...(version ? { version } : {}),
@@ -256,7 +236,7 @@ async function startBot() {
 
   sock.ev.on('creds.update', saveCreds);
 
-  /* ---------- Pairing code (requested right after socket starts) ---------- */
+  /* ---------- Pairing code ---------- */
   let pairingCodeRequested = false;
   if (!state.creds.registered && loginChoice === '2' && pairingPhone) {
     pairingCodeRequested = true;
@@ -279,13 +259,41 @@ async function startBot() {
     }
   });
 
-  /* ---------- Status viewer + saver ---------- */
+  /* ═══════════════════════════════════════════════════════════
+     STATUS HANDLER — AutoView + AutoReact + AutoSave
+     ═══════════════════════════════════════════════════════════ */
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
+
     for (const msg of messages) {
       if (msg.key.remoteJid === 'status@broadcast') {
-        await autoViewStatus(sock, [msg]);
-        await saveStatus(sock, msg);
+        // 1. AutoView + AutoReact
+        try {
+          await autoViewStatus(sock, [msg]);
+        } catch (e) {
+          logger.warn('autoViewStatus: ' + e.message);
+        }
+
+        // 2. Auto-save if enabled
+        try {
+          const bot = await Promise.resolve(getBot());
+          if (bot.autosavestatus && !msg.key.fromMe) {
+            const ownerJid = (config.owner?.[0] || '').replace(/\D/g, '') + '@s.whatsapp.net';
+
+            // Try new saveStatus from lib/automation
+            if (typeof saveStatus === 'function') {
+              const result = await saveStatus(sock, msg.key, ownerJid, logger);
+              if (!result.success) {
+                logger.warn(`auto-save failed: ${result.reason}`);
+              }
+            } else if (typeof saveStatusLegacy === 'function') {
+              // Fallback: old statusSaver
+              await saveStatusLegacy(sock, msg);
+            }
+          }
+        } catch (e) {
+          logger.warn('auto-save status: ' + e.message);
+        }
       }
     }
   });
@@ -325,11 +333,8 @@ async function startBot() {
         process.exit(1);
       }
 
-      // 515 (restartRequired) is expected right after pairing: reconnect fast
       reconnectAttempts++;
-      const delay = code === DisconnectReason.restartRequired
-        ? 1000
-        : Math.min(2000 * reconnectAttempts, 10000);
+      const delay = code === DisconnectReason.restartRequired ? 1000 : Math.min(2000 * reconnectAttempts, 10000);
       logger.info(`Reconnecting in ${delay / 1000}s (attempt ${reconnectAttempts})...`);
 
       setTimeout(() => startBot(), delay);
@@ -356,7 +361,6 @@ async function startBot() {
       msg.message.imageMessage?.caption ||
       msg.message.videoMessage?.caption || '';
 
-    // Messages typed from the bot's own phone are "fromMe": only treat them as commands
     if (fromMe && !body.startsWith(config.prefix)) return;
 
     if (!fromMe) {
@@ -400,9 +404,7 @@ async function startBot() {
   });
 }
 
-/* ---------- Tiny HTTP server ----------
-   Render / Koyeb / Railway web services expect the app to listen on $PORT.
-   Harmless elsewhere: it only starts when a PORT variable exists. */
+/* ---------- HTTP server ---------- */
 if (process.env.PORT) {
   const server = require('http').createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
