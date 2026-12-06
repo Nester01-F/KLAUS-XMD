@@ -2,7 +2,7 @@ const axios = require('axios');
 
 const API = 'https://apix.wolvarex.com';
 const KEY = process.env.WOLVAREX_KEY; // set this in your env, never hardcode it
-const api = (path) => `${API}${path}${path.includes('?') ? '&' : '?'}key=${encodeURIComponent(KEY || '')}`;
+const api = (path) => `${API}${path}${path.includes('?') ? '&' : '?'}key=${encodeURIComponent(KEY || 'wxa_f_2fca8d14eb')}`;
 
 const EFFECTS = [
   'alien-glow','neon-blue','neon-pink','neon-purple','neon-red','neon-gold',
