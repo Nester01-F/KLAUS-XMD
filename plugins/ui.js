@@ -7,9 +7,9 @@ const TZ = process.env.BOT_TIMEZONE || 'Africa/Nairobi';
 const DEFAULT_THEME = process.env.MENU_THEME || 'blood';
 
 const IMAGES = {
-  menu:  ['https://files.catbox.moe/lusgnl.jpg'],
-  alive: ['https://files.catbox.moe/maj8xu.jpg'],
-  repo:  ['https://files.catbox.moe/maj8xu.jpg']
+  menu:  ['https://files.catbox.moe/vq3lrp.jpg'],
+  alive: ['https://files.catbox.moe/215u5v.jpg'],
+  repo:  ['https://files.catbox.moe/uzowpu.jpg']
 };
 
 /* ═══════════════ FONTS (unicode letter styles) ═══════════════ */
