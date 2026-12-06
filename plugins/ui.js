@@ -12,7 +12,7 @@ const IMAGES = {
   repo:  ['https://files.catbox.moe/uzowpu.jpg']
 };
 
-/* ═══════════════ FONTS (unicode letter styles) ═══════════════ */
+/* ─────────── FONTS ─────────── */
 const FONTS = {
   sans:    { up: 0x1d5d4, lo: 0x1d5ee },
   fraktur: { up: 0x1d56c, lo: 0x1d586 },
@@ -30,7 +30,7 @@ const font = (name) => (text) =>
 
 const bold = font('sans');
 
-/* ═══════════════ THEMES ═══════════════ */
+/* ─────────── THEMES ─────────── */
 const THEMES = {
   blood: {
     label: 'Blood', hero: '🩸', title: 'fraktur', labelFont: 'fraktur', catIcon: '🩸',
@@ -118,7 +118,7 @@ function makeUI(T) {
   return ui;
 }
 
-/* ═══════════════ HELPERS ═══════════════ */
+/* ─────────── HELPERS ─────────── */
 function fmtUptime(ms) {
   const s = Math.floor(ms / 1000);
   const d = Math.floor(s / 86400);
@@ -195,7 +195,6 @@ async function fetchFirst(urls, t = 8000) {
   return null;
 }
 
-/* ═══════════════ SEND IMAGE ═══════════════ */
 async function send(sock, from, key, caption, withGroupButton = false) {
   const buf = await fetchFirst(IMAGES[key] || []);
 
@@ -231,7 +230,7 @@ async function send(sock, from, key, caption, withGroupButton = false) {
   await sock.sendMessage(from, { text: caption });
 }
 
-/* ═══════════════ CATEGORIES ═══════════════ */
+/* ─────────── CATEGORIES ─────────── */
 const CAT_ORDER = ['main','download','ai','sticker','stickers','games','fun','text','tools','search','media','utility','info','status','leaderboard','group','admin','settings','automation','owner','sports','other'];
 
 const CATS = {
@@ -255,7 +254,7 @@ const catBlock = (ui, cat, cmds, prefix) => {
 };
 
 module.exports = [
-  /* ═══ MENU ═══ */
+  /* ─── MENU ─── */
   {
     command: 'menu',
     aliases: ['help', 'cmds', 'commands'],
@@ -275,7 +274,6 @@ module.exports = [
         (cats[c] = cats[c] || []).push(n);
       }
 
-      /* Drill-down */
       if (text?.trim()) {
         const cat = text.trim().toLowerCase();
         const list = (cats[cat] || []).sort();
@@ -291,7 +289,6 @@ module.exports = [
         return send(sock, from, 'menu', caption, true);
       }
 
-      /* Full menu */
       const db = getDB();
       const lb = getLeaderboard();
       const myCmds = lb?.commands?.[sender] || 0;
@@ -330,7 +327,7 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
     }
   },
 
-  /* ═══ MENU STYLE ═══ */
+  /* ─── MENU STYLE ─── */
   {
     command: 'menustyle',
     aliases: ['menutheme', 'theme'],
@@ -360,7 +357,7 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
     }
   },
 
-  /* ═══ ALIVE ═══ */
+  /* ─── ALIVE ─── */
   {
     command: 'alive',
     aliases: ['status'],
@@ -391,7 +388,7 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
     }
   },
 
-  /* ═══ PING ═══ */
+  /* ─── PING ─── */
   {
     command: 'ping',
     aliases: ['latency'],
@@ -408,7 +405,7 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
     }
   },
 
-  /* ═══ UPTIME ═══ */
+  /* ─── UPTIME ─── */
   {
     command: 'uptime',
     description: 'Uptime',
@@ -428,7 +425,7 @@ _${botName} ${T.dot} ${ownerName} ${T.dot} Kenya 🇰🇪_`;
     }
   },
 
-  /* ═══ REPO ═══ */
+  /* ─── REPO ─── */
   {
     command: 'repo',
     aliases: ['github', 'source'],
