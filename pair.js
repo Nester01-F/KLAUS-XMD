@@ -1,5 +1,5 @@
 /**
- * KLAUS XMD — Ultimate Christmas Session Server
+ * KLAUS XMD — Christmas Session Server
  * Deploy to Render/Railway: node pair.js
  */
 
@@ -314,26 +314,19 @@ app.get('/api/download-project', (req, res) => {
 ## Repository
 ${REPO_URL}
 
-## Method 1: Render (Free, Recommended)
-1. Go to https://render.com
+## Method 1: Render (Free)
+1. https://render.com
 2. Sign up with GitHub
-3. Click "New +" → "Web Service"
-4. Connect your KLAUS-XMD repository
-5. Settings:
-   - Name: klaus-xmd
-   - Environment: Node
-   - Build Command: npm install
-   - Start Command: node index.js
-6. Add environment variables:
-   - OWNER_NUMBER=254701881604 (your number)
-   - PREFIX=.
-   - SESSION_ID=<paste from session site>
-7. Click "Create Web Service"
+3. New + → Web Service
+4. Connect repo
+5. Build: npm install
+6. Start: node index.js
+7. Add env vars: OWNER_NUMBER, PREFIX, SESSION_ID
 
 ## Method 2: Railway
 1. https://railway.app
 2. New Project → Deploy from GitHub
-3. Add OWNER_NUMBER, PREFIX, SESSION_ID
+3. Add env vars
 
 ## Method 3: KataBump
 1. https://katabump.com
@@ -341,7 +334,7 @@ ${REPO_URL}
 3. Upload files or git clone
 4. Start
 
-## After Deploying
+## After Deploy
 Send .menu in WhatsApp to test.
 `;
 
@@ -363,11 +356,11 @@ app.get('/', (req, res) => {
   html{height:100%}
   body{
     font-family:'Segoe UI',system-ui,sans-serif;
-    background:#0a1410;
+    background:#071410;
     background-image:
-      radial-gradient(circle at 10% 10%, rgba(212,168,67,.08), transparent 40%),
-      radial-gradient(circle at 90% 20%, rgba(255,56,56,.06), transparent 40%),
-      radial-gradient(circle at 50% 100%, rgba(30,90,58,.15), transparent 50%);
+      radial-gradient(ellipse at 20% 0%, rgba(212,168,67,.12), transparent 50%),
+      radial-gradient(ellipse at 80% 100%, rgba(46,139,87,.15), transparent 50%),
+      radial-gradient(ellipse at 50% 50%, rgba(20,40,30,.5), transparent 70%);
     color:#f0e9d8;
     min-height:100vh;
     padding:20px;
@@ -376,95 +369,113 @@ app.get('/', (req, res) => {
     position:relative;
   }
 
-  /* Snow — visible, fixed, behind content */
-  .snow{position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;z-index:0;overflow:hidden}
-  .snow-layer{
-    position:absolute;top:-100%;left:0;right:0;height:200%;
-    background-image:
-      radial-gradient(3px 3px at 30px 40px, #fff, transparent),
-      radial-gradient(2px 2px at 90px 160px, #fff, transparent),
-      radial-gradient(3px 3px at 140px 90px, #fff, transparent),
-      radial-gradient(2px 2px at 200px 50px, #fff, transparent),
-      radial-gradient(3px 3px at 260px 220px, #fff, transparent),
-      radial-gradient(2px 2px at 320px 130px, #fff, transparent),
-      radial-gradient(3px 3px at 380px 180px, #fff, transparent),
-      radial-gradient(2px 2px at 450px 70px, #fff, transparent);
-    background-size:500px 400px;
-    background-repeat:repeat;
-    animation:snowfall 18s linear infinite;
-    opacity:.8;
-  }
-  .snow-layer:nth-child(2){
-    background-size:350px 280px;
-    animation-duration:26s;
-    animation-direction:reverse;
-    opacity:.5;
-  }
-  .snow-layer:nth-child(3){
-    background-size:600px 500px;
-    animation-duration:35s;
-    opacity:.35;
-  }
-  @keyframes snowfall{
-    from{transform:translateY(0)}
-    to{transform:translateY(100vh)}
-  }
-
-  /* Christmas trees — visible, at bottom corners */
-  .tree{
-    position:fixed;bottom:0;z-index:0;
+  /* ═══ SNOW — 3 visible layers ═══ */
+  .snow-container{
+    position:fixed;
+    top:0;left:0;
+    width:100vw;height:100vh;
     pointer-events:none;
-    font-family:'Courier New',monospace;
-    font-size:12px;
-    line-height:1.1;
-    color:#2a7a4a;
-    text-align:center;
-    user-select:none;
+    z-index:1;
+    overflow:hidden;
+  }
+  .snowflake{
+    position:absolute;
+    top:-10px;
+    color:#fff;
+    font-size:1.5em;
+    font-family:Arial,sans-serif;
+    text-shadow:0 0 5px rgba(255,255,255,.8);
+    animation:fall linear infinite;
     opacity:.7;
   }
-  .tree.left{left:10px}
-  .tree.right{right:10px}
+  @keyframes fall{
+    from{transform:translateY(0) rotate(0deg)}
+    to{transform:translateY(105vh) rotate(360deg)}
+  }
+
+  /* ═══ CHRISTMAS TREES — visible ASCII ═══ */
+  .tree{
+    position:fixed;
+    bottom:0;
+    z-index:2;
+    pointer-events:none;
+    font-family:'Courier New',Consolas,monospace;
+    font-size:13px;
+    line-height:1.1;
+    color:#5dcc8a;
+    text-align:center;
+    user-select:none;
+    text-shadow:0 0 8px rgba(93,204,138,.4);
+  }
+  .tree.left{left:15px}
+  .tree.right{right:15px}
   .tree-star{
-    color:#ffb800;
-    font-size:22px;
-    text-shadow:0 0 10px #ffb800,0 0 20px #ffb800,0 0 30px #ffb800;
+    color:#ffcc33;
+    font-size:24px;
+    line-height:1;
+    text-shadow:0 0 10px #ffcc33,0 0 20px #ffcc33,0 0 30px #ffcc33;
     animation:starPulse 2s ease-in-out infinite alternate;
+    display:block;
+    margin-bottom:4px;
   }
   @keyframes starPulse{
-    from{opacity:.7}
-    to{opacity:1;text-shadow:0 0 15px #ffb800,0 0 30px #ffb800,0 0 45px #ffb800}
+    from{opacity:.7;transform:scale(.9)}
+    to{opacity:1;transform:scale(1.15)}
+  }
+  .tree-art{
+    display:block;
+    color:#5dcc8a;
+    white-space:pre;
+    font-family:'Courier New',Consolas,monospace;
+    line-height:1.1;
+    letter-spacing:0;
   }
   .tree-lights{
+    display:flex;
+    justify-content:center;
+    gap:6px;
+    margin:4px 0;
+  }
+  .light{
+    width:8px;
+    height:8px;
+    border-radius:50%;
     display:inline-block;
-    position:relative;
+    animation:twinkle 1.5s ease-in-out infinite;
   }
-  .light-dot{
-    display:inline-block;width:8px;height:8px;border-radius:50%;
-    margin:0 2px;animation:twinkle 2s ease-in-out infinite;
-  }
-  .light-red{background:#ff3838;box-shadow:0 0 8px #ff3838}
-  .light-gold{background:#ffb800;box-shadow:0 0 8px #ffb800}
-  .light-blue{background:#38b5ff;box-shadow:0 0 8px #38b5ff}
-  .light-green{background:#6ee7b7;box-shadow:0 0 8px #6ee7b7}
+  .light.r{background:#ff3b3b;box-shadow:0 0 8px #ff3b3b,0 0 14px #ff3b3b}
+  .light.y{background:#ffcc33;box-shadow:0 0 8px #ffcc33,0 0 14px #ffcc33}
+  .light.b{background:#4db8ff;box-shadow:0 0 8px #4db8ff,0 0 14px #4db8ff}
+  .light.g{background:#5dcc8a;box-shadow:0 0 8px #5dcc8a,0 0 14px #5dcc8a}
+  .light:nth-child(2){animation-delay:.3s}
+  .light:nth-child(3){animation-delay:.6s}
+  .light:nth-child(4){animation-delay:.9s}
+  .light:nth-child(5){animation-delay:1.2s}
   @keyframes twinkle{
-    0%,100%{opacity:.3;transform:scale(.8)}
-    50%{opacity:1;transform:scale(1.3)}
+    0%,100%{opacity:.4;transform:scale(.7)}
+    50%{opacity:1;transform:scale(1.2)}
   }
 
-  .wrap{position:relative;z-index:2;width:100%;max-width:560px;margin:0 auto}
+  /* Main content */
+  .wrap{
+    position:relative;
+    z-index:10;
+    width:100%;
+    max-width:560px;
+    margin:0 auto;
+  }
 
-  /* Profile */
   .profile{
     width:110px;height:110px;margin:0 auto 20px;
     border-radius:50%;overflow:hidden;
     border:4px solid #d4a843;
-    box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 50px rgba(212,168,67,.4), 0 0 100px rgba(212,168,67,.2);
+    box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 50px rgba(212,168,67,.4);
     animation:profileGlow 3s ease-in-out infinite alternate;
     background:#0a1410;
   }
   @keyframes profileGlow{
     from{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 30px rgba(212,168,67,.3)}
-    to{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 60px rgba(212,168,67,.6), 0 0 120px rgba(212,168,67,.3)}
+    to{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 60px rgba(212,168,67,.6)}
   }
   .profile img{display:block;width:100%;height:100%;object-fit:cover}
 
@@ -483,7 +494,6 @@ app.get('/', (req, res) => {
     background:linear-gradient(180deg,#fff 0%,#d4a843 50%,#fff 100%);
     -webkit-background-clip:text;background-clip:text;
     -webkit-text-fill-color:transparent;
-    text-shadow:0 0 40px rgba(212,168,67,.5);
   }
   .sub{
     text-align:center;color:#8fa99a;letter-spacing:6px;font-size:11px;
@@ -504,7 +514,6 @@ app.get('/', (req, res) => {
   .tab.active{
     background:linear-gradient(135deg,#d4a843,#a88428);
     color:#0a1410;
-    box-shadow:0 4px 14px rgba(212,168,67,.4);
   }
   .tab:hover:not(.active){color:#d4a843}
 
@@ -516,7 +525,7 @@ app.get('/', (req, res) => {
     width:100%;padding:14px 16px;border-radius:6px;
     border:1px solid rgba(212,168,67,.25);
     background:rgba(0,0,0,.4);color:#f0e9d8;
-    font-size:15px;outline:none;transition:all .2s;
+    font-size:15px;outline:none;
     font-family:'Courier New',monospace;
   }
   input:focus{
@@ -531,28 +540,22 @@ app.get('/', (req, res) => {
     letter-spacing:2px;margin-top:20px;text-transform:uppercase;
     transition:all .2s;
   }
-  button.primary:hover:not(:disabled){
-    transform:translateY(-2px);
-    box-shadow:0 8px 24px rgba(212,168,67,.5);
-  }
-  button.primary:disabled{opacity:.4;cursor:not-allowed;transform:none}
+  button.primary:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 8px 24px rgba(212,168,67,.5)}
+  button.primary:disabled{opacity:.4;cursor:not-allowed}
 
   button.secondary{
     width:100%;padding:13px;border:1px solid rgba(212,168,67,.35);border-radius:6px;cursor:pointer;
     background:transparent;color:#d4a843;font-weight:700;font-size:13px;
     letter-spacing:2px;margin-top:12px;text-transform:uppercase;
-    transition:all .2s;
   }
-  button.secondary:hover{background:rgba(212,168,67,.1);border-color:#d4a843}
+  button.secondary:hover{background:rgba(212,168,67,.1)}
 
   .code{
     font-family:'Courier New',monospace;font-size:34px;letter-spacing:12px;
     text-align:center;color:#d4a843;background:rgba(0,0,0,.5);
     border:2px dashed rgba(212,168,67,.5);padding:26px;border-radius:8px;margin:22px 0;
-    text-shadow:0 0 24px rgba(212,168,67,.7);font-weight:800;
-    animation:pulse 1.8s ease-in-out infinite;
+    font-weight:800;
   }
-  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.75}}
 
   .step{
     background:rgba(212,168,67,.05);
@@ -560,7 +563,7 @@ app.get('/', (req, res) => {
     color:#c8d4cc;font-size:13px;line-height:1.9;
     border-left:3px solid #d4a843;
   }
-  .step b{color:#d4a843;font-weight:700}
+  .step b{color:#d4a843}
   .step .num{
     display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;
     background:#d4a843;color:#0a1410;border-radius:50%;
@@ -570,20 +573,17 @@ app.get('/', (req, res) => {
   .qr-container{
     margin:20px auto;width:max-content;
     background:#fff;padding:14px;border-radius:8px;
-    box-shadow:0 8px 40px rgba(212,168,67,.4);
   }
-  .qr-container img{display:block;width:280px;height:280px;border-radius:4px}
+  .qr-container img{display:block;width:280px;height:280px}
   .qr-empty{
     width:280px;height:280px;display:flex;align-items:center;
     justify-content:center;color:#d4a843;font-size:13px;
-    background:#fff;border-radius:4px;
-    font-weight:800;letter-spacing:2px;
+    background:#fff;font-weight:800;letter-spacing:2px;
   }
   .qr-timer{
     text-align:center;margin-top:12px;color:#8fa99a;font-size:12px;
   }
   .qr-timer strong{color:#d4a843;font-family:'Courier New',monospace}
-  .qr-timer.expiring strong{color:#e85d5d;animation:pulse 1s infinite}
 
   .session-box{
     background:rgba(0,0,0,.5);border:1px solid rgba(212,168,67,.4);
@@ -600,9 +600,7 @@ app.get('/', (req, res) => {
   .btn-row{display:flex;gap:8px;margin-top:12px}
   .btn-row button{flex:1;margin-top:0}
 
-  .status{
-    text-align:center;margin-top:18px;font-size:13px;
-  }
+  .status{text-align:center;margin-top:18px;font-size:13px}
   .status.loading{color:#d4a843}
   .status.ok{color:#6ee7b7}
   .status.err{color:#e85d5d}
@@ -612,25 +610,20 @@ app.get('/', (req, res) => {
     border-radius:50%;background:linear-gradient(135deg,#6ee7b7,#059669);
     display:flex;align-items:center;justify-content:center;
     font-size:42px;color:#0a1410;font-weight:900;
-    box-shadow:0 0 50px rgba(110,231,183,.6);
   }
 
-  .progress{
-    display:flex;justify-content:center;gap:12px;margin-bottom:26px;
-  }
+  .progress{display:flex;justify-content:center;gap:12px;margin-bottom:26px}
   .progress-step{
     width:36px;height:36px;border-radius:50%;
     display:flex;align-items:center;justify-content:center;
     font-size:13px;font-weight:900;
-    background:rgba(212,168,67,.1);
-    color:#8fa99a;
+    background:rgba(212,168,67,.1);color:#8fa99a;
     border:1px solid rgba(212,168,67,.25);
     transition:all .3s;
   }
   .progress-step.active{
     background:linear-gradient(135deg,#d4a843,#a88428);
     color:#0a1410;border-color:#d4a843;
-    box-shadow:0 0 20px rgba(212,168,67,.6);
   }
   .progress-step.done{background:#6ee7b7;color:#0a1410;border-color:#6ee7b7}
 
@@ -649,14 +642,13 @@ app.get('/', (req, res) => {
     padding:12px 8px;border:1px solid rgba(212,168,67,.25);
     border-radius:6px;background:rgba(0,0,0,.3);
     color:#d4a843;font-size:11px;font-weight:700;
-    letter-spacing:1px;cursor:pointer;text-decoration:none;
+    letter-spacing:1px;text-decoration:none;
     text-align:center;transition:all .2s;
-    text-transform:uppercase;
+    text-transform:uppercase;display:block;
   }
   .hosting-btn:hover{
     background:rgba(212,168,67,.15);
     border-color:#d4a843;
-    transform:translateY(-2px);
   }
   .hosting-btn.full{grid-column:1/-1}
 
@@ -668,81 +660,75 @@ app.get('/', (req, res) => {
 
   .hidden{display:none}
 
-  @media(max-width:560px){
+  @media(max-width:700px){
+    .tree{font-size:10px;opacity:.5}
+    .tree.left{left:2px}
+    .tree.right{right:2px}
+  }
+  @media(max-width:520px){
     body{padding:12px}
     .card{padding:24px 18px}
     h1{font-size:22px;letter-spacing:5px}
     .code{font-size:26px;letter-spacing:8px;padding:20px}
     .qr-container img,.qr-empty{width:240px;height:240px}
     .profile{width:90px;height:90px}
-    .tree{font-size:9px;opacity:.4}
-    .tree.left{left:2px}
-    .tree.right{right:2px}
   }
-  @media(max-width:400px){
+  @media(max-width:420px){
     .tree{display:none}
   }
 </style>
 </head>
 <body>
 
-<!-- Snow layers -->
-<div class="snow">
-  <div class="snow-layer"></div>
-  <div class="snow-layer"></div>
-  <div class="snow-layer"></div>
-</div>
+<!-- SNOW (JS-generated snowflakes) -->
+<div class="snow-container" id="snowContainer"></div>
 
-<!-- Left Christmas Tree -->
+<!-- LEFT CHRISTMAS TREE -->
 <div class="tree left">
-  <div class="tree-star">★</div>
-  <div style="color:#1e5a3a;margin-top:6px">
-    <div style="text-align:center">
-      <span class="light-dot light-red"></span>
-      <span class="light-dot light-gold"></span>
-      <span class="light-dot light-blue"></span>
-    </div>
-    <div style="color:#2a7a4a;text-align:center;line-height:1.2;margin:4px 0">
-      <div>    *    </div>
-      <div>   ***   </div>
-      <div>  *****  </div>
-      <div> ******* </div>
-      <div>*********</div>
-      <div>   |||   </div>
-      <div>  _|||_  </div>
-    </div>
-    <div style="text-align:center">
-      <span class="light-dot light-green"></span>
-      <span class="light-dot light-red"></span>
-      <span class="light-dot light-gold"></span>
-    </div>
+  <span class="tree-star">★</span>
+  <span class="tree-art">    /\
+   /  \
+  /    \
+ /______\
+    ||
+    ||</span>
+  <div class="tree-lights">
+    <span class="light r"></span>
+    <span class="light y"></span>
+    <span class="light b"></span>
+    <span class="light g"></span>
+    <span class="light r"></span>
   </div>
+  <span class="tree-art">   /\
+  /  \
+ /    \
+/______\
+   ||
+   ||</span>
 </div>
 
-<!-- Right Christmas Tree -->
+<!-- RIGHT CHRISTMAS TREE -->
 <div class="tree right">
-  <div class="tree-star">★</div>
-  <div style="color:#1e5a3a;margin-top:6px">
-    <div style="text-align:center">
-      <span class="light-dot light-blue"></span>
-      <span class="light-dot light-red"></span>
-      <span class="light-dot light-gold"></span>
-    </div>
-    <div style="color:#2a7a4a;text-align:center;line-height:1.2;margin:4px 0">
-      <div>    *    </div>
-      <div>   ***   </div>
-      <div>  *****  </div>
-      <div> ******* </div>
-      <div>*********</div>
-      <div>   |||   </div>
-      <div>  _|||_  </div>
-    </div>
-    <div style="text-align:center">
-      <span class="light-dot light-green"></span>
-      <span class="light-dot light-gold"></span>
-      <span class="light-dot light-blue"></span>
-    </div>
+  <span class="tree-star">★</span>
+  <span class="tree-art">    /\
+   /  \
+  /    \
+ /______\
+    ||
+    ||</span>
+  <div class="tree-lights">
+    <span class="light b"></span>
+    <span class="light g"></span>
+    <span class="light r"></span>
+    <span class="light y"></span>
+    <span class="light b"></span>
   </div>
+  <span class="tree-art">   /\
+  /  \
+ /    \
+/______\
+   ||
+   ||</span>
 </div>
 
 <div class="wrap">
@@ -768,7 +754,7 @@ app.get('/', (req, res) => {
 
       <div id="pairForm">
         <label>WhatsApp Number</label>
-        <input id="phone" placeholder="254701881604" maxlength="15" autocomplete="off"/>
+        <input id="phone" placeholder="254701881604" maxlength="15" autocomplete="off" inputmode="numeric"/>
         <button class="primary" id="btnPair">Generate Pairing Code</button>
       </div>
 
@@ -851,10 +837,34 @@ app.get('/', (req, res) => {
 </div>
 
 <script>
+/* ═══ Generate snowflakes ═══ */
+(function generateSnow() {
+  const container = document.getElementById('snowContainer');
+  if (!container) return;
+  const count = 50;
+  for (let i = 0; i < count; i++) {
+    const flake = document.createElement('div');
+    flake.className = 'snowflake';
+    flake.textContent = '❄';
+    flake.style.left = Math.random() * 100 + '%';
+    flake.style.animationDuration = (5 + Math.random() * 10) + 's';
+    flake.style.animationDelay = (Math.random() * 10) + 's';
+    flake.style.fontSize = (8 + Math.random() * 14) + 'px';
+    flake.style.opacity = (0.3 + Math.random() * 0.6);
+    container.appendChild(flake);
+  }
+})();
+
 const $ = id => document.getElementById(id);
 let pollTimer = null;
 let currentMethod = 'pair';
 let currentId = null;
+
+/* Auto-strip non-digits */
+$('phone').addEventListener('input', (e) => {
+  const cleaned = e.target.value.replace(/\D/g, '').slice(0, 15);
+  if (e.target.value !== cleaned) e.target.value = cleaned;
+});
 
 function setProgress(step) {
   document.querySelectorAll('.progress-step').forEach(el => {
@@ -886,17 +896,16 @@ function showFailure(msg) {
   $('status1').textContent = msg || 'Something went wrong. Please try again.';
 }
 
-// FIX: single backslash \d instead of \\d
 $('btnPair').onclick = async () => {
-  const phone = $('phone').value.trim();
-  if (!/^\d{8,15}$/.test(phone)) {
+  const phone = $('phone').value.replace(/\D/g, '');
+  if (phone.length < 8 || phone.length > 15) {
     $('status1').className = 'status err';
-    $('status1').textContent = 'Invalid number. Use digits only, no +.';
+    $('status1').textContent = 'Invalid number. Use 8-15 digits.';
     return;
   }
   $('btnPair').disabled = true;
   $('status1').className = 'status loading';
-  $('status1').textContent = 'Generating pairing code (about 5 seconds)...';
+  $('status1').textContent = 'Generating pairing code...';
 
   try {
     const r = await fetch('/api/pair', {
@@ -950,15 +959,12 @@ $('btnQr').onclick = async () => {
 async function refreshQr() {
   if (!currentId) return;
   $('btnRefreshQr').disabled = true;
-  $('qrEmpty').textContent = 'GENERATING QR';
   $('qrWrap').innerHTML = '<div class="qr-empty" id="qrEmpty">GENERATING QR</div>';
   try {
     const r = await fetch('/api/refresh-qr/' + currentId, { method: 'POST' });
     const d = await r.json();
     if (d.ok && d.qr) setQrImage(d.qr);
-  } catch (e) {
-    $('statusQr').textContent = 'Refresh failed: ' + e.message;
-  }
+  } catch (e) {}
   $('btnRefreshQr').disabled = false;
 }
 
@@ -983,10 +989,7 @@ function pollForQr(id) {
 
       if (d.qrRefreshIn !== undefined) {
         const t = $('qrTime');
-        if (t) {
-          t.textContent = d.qrRefreshIn;
-          t.parentElement.classList.toggle('expiring', d.qrRefreshIn <= 10);
-        }
+        if (t) t.textContent = d.qrRefreshIn;
       }
 
       if (d.status === 'ready' && d.sessionId) {
