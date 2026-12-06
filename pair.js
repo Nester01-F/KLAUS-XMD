@@ -1,6 +1,6 @@
 /**
  * KLAUS XMD — Ultimate Christmas Session Server
- * Deploy to Render/Railway/HeroKu: node pair.js
+ * Deploy to Render/Railway: node pair.js
  */
 
 const express = require('express');
@@ -285,7 +285,6 @@ app.get('/api/download-project', (req, res) => {
   });
   archive.pipe(res);
 
-  // Add project files (excluding node_modules, session, data)
   const root = path.join(__dirname);
   const exclude = /(^|\/)(node_modules|session|data|\.git|logs|backup_original|bin|tmp)($|\/)/;
 
@@ -298,7 +297,6 @@ app.get('/api/download-project', (req, res) => {
         const stat = fs.statSync(full);
         if (stat.isDirectory()) addDir(full, rel);
         else if (stat.isFile()) {
-          // Skip package-lock and huge files
           if (file === 'package-lock.json') continue;
           if (stat.size > 5 * 1024 * 1024) continue;
           archive.file(full, { name: rel });
@@ -311,7 +309,6 @@ app.get('/api/download-project', (req, res) => {
 
   addDir(root, '');
 
-  // Add README with hosting instructions
   const readme = `# KLAUS XMD — Hosting Guide
 
 ## Repository
@@ -328,76 +325,27 @@ ${REPO_URL}
    - Build Command: npm install
    - Start Command: node index.js
 6. Add environment variables:
-   - OWNER_NUMBER=254701881604 (your number, no +)
+   - OWNER_NUMBER=254701881604 (your number)
    - PREFIX=.
    - SESSION_ID=<paste from session site>
-   - PORT=3000
 7. Click "Create Web Service"
-8. Wait 2-3 minutes for deploy
-9. Check logs for "KLAUS XMD connected!"
 
-## Method 2: Railway ($5/month)
-1. Go to https://railway.app
-2. Login with GitHub
-3. Click "New Project" → "Deploy from GitHub repo"
-4. Select KLAUS-XMD
-5. Add variables:
-   - OWNER_NUMBER
-   - PREFIX
-   - SESSION_ID
-6. Railway auto-deploys
+## Method 2: Railway
+1. https://railway.app
+2. New Project → Deploy from GitHub
+3. Add OWNER_NUMBER, PREFIX, SESSION_ID
 
-## Method 3: Heroku (Paid)
-1. Install Heroku CLI: https://devcenter.heroku.com/articles/heroku-cli
-2. Run:
-   heroku login
-   heroku create klaus-xmd
-   heroku config:set OWNER_NUMBER=254701881604 PREFIX=. SESSION_ID=your_session
-   git push heroku main
-   heroku ps:scale worker=1
-
-## Method 4: KataBump
-1. Go to https://katabump.com
-2. Create account and server (Node.js)
-3. Upload project files via file manager or git clone
-4. Set env vars in panel
-5. Start server
-
-## Method 5: VPS (DigitalOcean/Linode)
-1. Get a VPS ($5/month)
-2. SSH into server
-3. Install Node.js 20:
-   curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-   sudo apt install nodejs
-4. Clone repo:
-   git clone ${REPO_URL}
-   cd KLAUS-XMD
-5. Install:
-   npm install
-6. Set env vars in .env file
-7. Run with PM2:
-   npm install -g pm2
-   pm2 start index.js --name klaus-xmd
-   pm2 save
-   pm2 startup
+## Method 3: KataBump
+1. https://katabump.com
+2. Create Node.js server
+3. Upload files or git clone
+4. Start
 
 ## After Deploying
-1. Wait for "KLAUS XMD connected!" in logs
-2. Send .menu to any chat
-3. Bot should respond
-
-## Troubleshooting
-- "Cannot find module" → run npm install
-- "Session invalid" → regenerate SESSION_ID
-- "Connection closed" → check internet, restart
-- "Bot not responding" → check logs, verify SESSION_ID
-
-## Support
-Join our group for help.
+Send .menu in WhatsApp to test.
 `;
 
   archive.append(readme, { name: 'HOSTING-GUIDE.md' });
-
   archive.finalize();
 });
 
@@ -412,10 +360,14 @@ app.get('/', (req, res) => {
 <link rel="icon" href="${PROFILE_IMG}"/>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  html,body{height:100%}
+  html{height:100%}
   body{
     font-family:'Segoe UI',system-ui,sans-serif;
-    background:linear-gradient(180deg,#0a1410 0%,#081410 100%);
+    background:#0a1410;
+    background-image:
+      radial-gradient(circle at 10% 10%, rgba(212,168,67,.08), transparent 40%),
+      radial-gradient(circle at 90% 20%, rgba(255,56,56,.06), transparent 40%),
+      radial-gradient(circle at 50% 100%, rgba(30,90,58,.15), transparent 50%);
     color:#f0e9d8;
     min-height:100vh;
     padding:20px;
@@ -424,85 +376,79 @@ app.get('/', (req, res) => {
     position:relative;
   }
 
-  /* Snow — multiple layers */
-  .snow{position:fixed;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+  /* Snow — visible, fixed, behind content */
+  .snow{position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;z-index:0;overflow:hidden}
   .snow-layer{
-    position:absolute;inset:0;
-    background-image:radial-gradient(2px 2px at 20px 30px, #fff, transparent),
-                     radial-gradient(2px 2px at 60px 120px, #fff, transparent),
-                     radial-gradient(1px 1px at 100px 80px, #fff, transparent),
-                     radial-gradient(1px 1px at 160px 60px, #fff, transparent),
-                     radial-gradient(2px 2px at 200px 180px, #fff, transparent),
-                     radial-gradient(1px 1px at 240px 220px, #fff, transparent),
-                     radial-gradient(2px 2px at 300px 140px, #fff, transparent),
-                     radial-gradient(1px 1px at 380px 90px, #fff, transparent);
-    background-size:400px 300px;
+    position:absolute;top:-100%;left:0;right:0;height:200%;
+    background-image:
+      radial-gradient(3px 3px at 30px 40px, #fff, transparent),
+      radial-gradient(2px 2px at 90px 160px, #fff, transparent),
+      radial-gradient(3px 3px at 140px 90px, #fff, transparent),
+      radial-gradient(2px 2px at 200px 50px, #fff, transparent),
+      radial-gradient(3px 3px at 260px 220px, #fff, transparent),
+      radial-gradient(2px 2px at 320px 130px, #fff, transparent),
+      radial-gradient(3px 3px at 380px 180px, #fff, transparent),
+      radial-gradient(2px 2px at 450px 70px, #fff, transparent);
+    background-size:500px 400px;
     background-repeat:repeat;
-    animation:snowfall 25s linear infinite;
-    opacity:.6;
+    animation:snowfall 18s linear infinite;
+    opacity:.8;
   }
   .snow-layer:nth-child(2){
-    background-size:300px 220px;
-    animation-duration:35s;
+    background-size:350px 280px;
+    animation-duration:26s;
     animation-direction:reverse;
-    opacity:.35;
+    opacity:.5;
   }
   .snow-layer:nth-child(3){
-    background-size:500px 400px;
-    animation-duration:45s;
-    opacity:.25;
+    background-size:600px 500px;
+    animation-duration:35s;
+    opacity:.35;
   }
   @keyframes snowfall{
-    from{transform:translateY(-100%)}
+    from{transform:translateY(0)}
     to{transform:translateY(100vh)}
   }
 
-  /* Christmas trees — animated with twinkling lights */
+  /* Christmas trees — visible, at bottom corners */
   .tree{
-    position:fixed;bottom:0;pointer-events:none;z-index:1;
-    font-family:monospace;
-    color:#1e5a3a;
-    white-space:pre;
+    position:fixed;bottom:0;z-index:0;
+    pointer-events:none;
+    font-family:'Courier New',monospace;
+    font-size:12px;
+    line-height:1.1;
+    color:#2a7a4a;
     text-align:center;
-    line-height:1;
-    font-size:14px;
-    opacity:.85;
+    user-select:none;
+    opacity:.7;
   }
-  .tree.left{left:20px}
-  .tree.right{right:20px;transform:scaleX(-1)}
-  
-  .tree .lights{
-    position:absolute;
-    inset:0;
-    color:transparent;
+  .tree.left{left:10px}
+  .tree.right{right:10px}
+  .tree-star{
+    color:#ffb800;
+    font-size:22px;
+    text-shadow:0 0 10px #ffb800,0 0 20px #ffb800,0 0 30px #ffb800;
+    animation:starPulse 2s ease-in-out infinite alternate;
   }
-  .tree .lights .light{
-    position:absolute;
-    width:6px;height:6px;border-radius:50%;
-    animation:twinkle 2s ease-in-out infinite;
+  @keyframes starPulse{
+    from{opacity:.7}
+    to{opacity:1;text-shadow:0 0 15px #ffb800,0 0 30px #ffb800,0 0 45px #ffb800}
   }
-  .tree .lights .light:nth-child(2n){animation-delay:.5s}
-  .tree .lights .light:nth-child(3n){animation-delay:1s}
-  .tree .lights .light:nth-child(5n){animation-delay:1.5s}
-  .tree .lights .light.red{background:#ff3838;box-shadow:0 0 8px #ff3838,0 0 16px #ff3838}
-  .tree .lights .light.gold{background:#ffb800;box-shadow:0 0 8px #ffb800,0 0 16px #ffb800}
-  .tree .lights .light.blue{background:#38b5ff;box-shadow:0 0 8px #38b5ff,0 0 16px #38b5ff}
-  .tree .lights .light.green{background:#6ee7b7;box-shadow:0 0 8px #6ee7b7,0 0 16px #6ee7b7}
+  .tree-lights{
+    display:inline-block;
+    position:relative;
+  }
+  .light-dot{
+    display:inline-block;width:8px;height:8px;border-radius:50%;
+    margin:0 2px;animation:twinkle 2s ease-in-out infinite;
+  }
+  .light-red{background:#ff3838;box-shadow:0 0 8px #ff3838}
+  .light-gold{background:#ffb800;box-shadow:0 0 8px #ffb800}
+  .light-blue{background:#38b5ff;box-shadow:0 0 8px #38b5ff}
+  .light-green{background:#6ee7b7;box-shadow:0 0 8px #6ee7b7}
   @keyframes twinkle{
     0%,100%{opacity:.3;transform:scale(.8)}
-    50%{opacity:1;transform:scale(1.2)}
-  }
-
-  /* Star on top */
-  .tree .star{
-    position:absolute;top:-10px;left:50%;transform:translateX(-50%);
-    color:#ffb800;font-size:24px;
-    animation:starGlow 2s ease-in-out infinite alternate;
-    text-shadow:0 0 10px #ffb800,0 0 20px #ffb800,0 0 30px #ffb800;
-  }
-  @keyframes starGlow{
-    from{opacity:.7;transform:translateX(-50%) scale(.9)}
-    to{opacity:1;transform:translateX(-50%) scale(1.15)}
+    50%{opacity:1;transform:scale(1.3)}
   }
 
   .wrap{position:relative;z-index:2;width:100%;max-width:560px;margin:0 auto}
@@ -515,21 +461,19 @@ app.get('/', (req, res) => {
     box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 50px rgba(212,168,67,.4), 0 0 100px rgba(212,168,67,.2);
     animation:profileGlow 3s ease-in-out infinite alternate;
     background:#0a1410;
-    position:relative;
   }
   @keyframes profileGlow{
-    from{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 30px rgba(212,168,67,.3), 0 0 60px rgba(212,168,67,.1)}
-    to{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 60px rgba(212,168,67,.7), 0 0 120px rgba(212,168,67,.3)}
+    from{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 30px rgba(212,168,67,.3)}
+    to{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 60px rgba(212,168,67,.6), 0 0 120px rgba(212,168,67,.3)}
   }
   .profile img{display:block;width:100%;height:100%;object-fit:cover}
 
-  /* Card */
   .card{
     background:linear-gradient(180deg, rgba(20,32,26,.96), rgba(12,22,18,.96));
     border:1px solid rgba(212,168,67,.35);
     border-radius:12px;
     padding:32px 26px;
-    box-shadow:0 20px 60px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.05);
+    box-shadow:0 20px 60px rgba(0,0,0,.6);
     backdrop-filter:blur(10px);
   }
 
@@ -546,7 +490,6 @@ app.get('/', (req, res) => {
     margin-bottom:28px;font-weight:700;
   }
 
-  /* Tabs */
   .tabs{
     display:flex;gap:8px;margin-bottom:24px;
     background:rgba(0,0,0,.4);padding:6px;border-radius:8px;
@@ -561,11 +504,10 @@ app.get('/', (req, res) => {
   .tab.active{
     background:linear-gradient(135deg,#d4a843,#a88428);
     color:#0a1410;
-    box-shadow:0 4px 14px rgba(212,168,67,.4), inset 0 1px 0 rgba(255,255,255,.2);
+    box-shadow:0 4px 14px rgba(212,168,67,.4);
   }
   .tab:hover:not(.active){color:#d4a843}
 
-  /* Inputs */
   label{
     display:block;color:#8fa99a;font-size:12px;margin:14px 0 8px;
     letter-spacing:1.5px;text-transform:uppercase;font-weight:600;
@@ -580,7 +522,6 @@ app.get('/', (req, res) => {
   input:focus{
     border-color:#d4a843;
     box-shadow:0 0 0 3px rgba(212,168,67,.15);
-    background:rgba(0,0,0,.6);
   }
 
   button.primary{
@@ -602,12 +543,8 @@ app.get('/', (req, res) => {
     letter-spacing:2px;margin-top:12px;text-transform:uppercase;
     transition:all .2s;
   }
-  button.secondary:hover{
-    background:rgba(212,168,67,.1);
-    border-color:#d4a843;
-  }
+  button.secondary:hover{background:rgba(212,168,67,.1);border-color:#d4a843}
 
-  /* Code */
   .code{
     font-family:'Courier New',monospace;font-size:34px;letter-spacing:12px;
     text-align:center;color:#d4a843;background:rgba(0,0,0,.5);
@@ -617,7 +554,6 @@ app.get('/', (req, res) => {
   }
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.75}}
 
-  /* Step boxes */
   .step{
     background:rgba(212,168,67,.05);
     padding:16px 18px;border-radius:8px;
@@ -631,9 +567,8 @@ app.get('/', (req, res) => {
     font-weight:900;font-size:11px;margin-right:10px;
   }
 
-  /* QR */
   .qr-container{
-    position:relative;margin:20px auto;width:max-content;
+    margin:20px auto;width:max-content;
     background:#fff;padding:14px;border-radius:8px;
     box-shadow:0 8px 40px rgba(212,168,67,.4);
   }
@@ -646,12 +581,10 @@ app.get('/', (req, res) => {
   }
   .qr-timer{
     text-align:center;margin-top:12px;color:#8fa99a;font-size:12px;
-    letter-spacing:1px;
   }
   .qr-timer strong{color:#d4a843;font-family:'Courier New',monospace}
   .qr-timer.expiring strong{color:#e85d5d;animation:pulse 1s infinite}
 
-  /* Session box */
   .session-box{
     background:rgba(0,0,0,.5);border:1px solid rgba(212,168,67,.4);
     border-radius:6px;padding:14px;max-height:180px;overflow-y:auto;
@@ -660,23 +593,20 @@ app.get('/', (req, res) => {
   }
   .session-meta{
     display:flex;justify-content:space-between;font-size:11px;
-    color:#8fa99a;margin-top:8px;padding:0 4px;letter-spacing:1px;
+    color:#8fa99a;margin-top:8px;padding:0 4px;
   }
   .session-meta strong{color:#d4a843}
 
   .btn-row{display:flex;gap:8px;margin-top:12px}
   .btn-row button{flex:1;margin-top:0}
 
-  /* Status */
   .status{
-    text-align:center;margin-top:18px;font-size:13px;line-height:1.6;
-    letter-spacing:.5px;
+    text-align:center;margin-top:18px;font-size:13px;
   }
   .status.loading{color:#d4a843}
   .status.ok{color:#6ee7b7}
   .status.err{color:#e85d5d}
 
-  /* Success */
   .success-icon{
     width:76px;height:76px;margin:8px auto 18px;
     border-radius:50%;background:linear-gradient(135deg,#6ee7b7,#059669);
@@ -685,7 +615,6 @@ app.get('/', (req, res) => {
     box-shadow:0 0 50px rgba(110,231,183,.6);
   }
 
-  /* Progress */
   .progress{
     display:flex;justify-content:center;gap:12px;margin-bottom:26px;
   }
@@ -703,11 +632,8 @@ app.get('/', (req, res) => {
     color:#0a1410;border-color:#d4a843;
     box-shadow:0 0 20px rgba(212,168,67,.6);
   }
-  .progress-step.done{
-    background:#6ee7b7;color:#0a1410;border-color:#6ee7b7;
-  }
+  .progress-step.done{background:#6ee7b7;color:#0a1410;border-color:#6ee7b7}
 
-  /* Hosting section */
   .hosting-section{
     margin-top:24px;padding:20px;
     background:rgba(0,0,0,.3);border-radius:8px;
@@ -718,9 +644,7 @@ app.get('/', (req, res) => {
     letter-spacing:3px;font-weight:800;margin-bottom:14px;
     text-transform:uppercase;
   }
-  .hosting-buttons{
-    display:grid;grid-template-columns:1fr 1fr;gap:8px;
-  }
+  .hosting-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .hosting-btn{
     padding:12px 8px;border:1px solid rgba(212,168,67,.25);
     border-radius:6px;background:rgba(0,0,0,.3);
@@ -736,7 +660,6 @@ app.get('/', (req, res) => {
   }
   .hosting-btn.full{grid-column:1/-1}
 
-  /* Footer */
   .footer{
     text-align:center;margin-top:32px;color:#556b60;font-size:11px;
     letter-spacing:3px;font-weight:700;
@@ -752,11 +675,11 @@ app.get('/', (req, res) => {
     .code{font-size:26px;letter-spacing:8px;padding:20px}
     .qr-container img,.qr-empty{width:240px;height:240px}
     .profile{width:90px;height:90px}
-    .tree{font-size:10px;opacity:.5}
-    .tree.left{left:5px}
-    .tree.right{right:5px}
+    .tree{font-size:9px;opacity:.4}
+    .tree.left{left:2px}
+    .tree.right{right:2px}
   }
-  @media(max-width:420px){
+  @media(max-width:400px){
     .tree{display:none}
   }
 </style>
@@ -770,37 +693,56 @@ app.get('/', (req, res) => {
   <div class="snow-layer"></div>
 </div>
 
-<!-- Animated Christmas Trees -->
-<div class="tree left" id="treeLeft">
-  <div class="star">★</div>
-  <div class="lights" id="lightsLeft"></div>
-<pre style="color:#1e5a3a;margin-top:20px;line-height:1;">
-        *
-       ***
-      *****
-     *******
-    *********
-   ***********
-  *************
-       |||
-      _|||_
-</pre>
+<!-- Left Christmas Tree -->
+<div class="tree left">
+  <div class="tree-star">★</div>
+  <div style="color:#1e5a3a;margin-top:6px">
+    <div style="text-align:center">
+      <span class="light-dot light-red"></span>
+      <span class="light-dot light-gold"></span>
+      <span class="light-dot light-blue"></span>
+    </div>
+    <div style="color:#2a7a4a;text-align:center;line-height:1.2;margin:4px 0">
+      <div>    *    </div>
+      <div>   ***   </div>
+      <div>  *****  </div>
+      <div> ******* </div>
+      <div>*********</div>
+      <div>   |||   </div>
+      <div>  _|||_  </div>
+    </div>
+    <div style="text-align:center">
+      <span class="light-dot light-green"></span>
+      <span class="light-dot light-red"></span>
+      <span class="light-dot light-gold"></span>
+    </div>
+  </div>
 </div>
 
-<div class="tree right" id="treeRight">
-  <div class="star">★</div>
-  <div class="lights" id="lightsRight"></div>
-<pre style="color:#1e5a3a;margin-top:20px;line-height:1;">
-        *
-       ***
-      *****
-     *******
-    *********
-   ***********
-  *************
-       |||
-      _|||_
-</pre>
+<!-- Right Christmas Tree -->
+<div class="tree right">
+  <div class="tree-star">★</div>
+  <div style="color:#1e5a3a;margin-top:6px">
+    <div style="text-align:center">
+      <span class="light-dot light-blue"></span>
+      <span class="light-dot light-red"></span>
+      <span class="light-dot light-gold"></span>
+    </div>
+    <div style="color:#2a7a4a;text-align:center;line-height:1.2;margin:4px 0">
+      <div>    *    </div>
+      <div>   ***   </div>
+      <div>  *****  </div>
+      <div> ******* </div>
+      <div>*********</div>
+      <div>   |||   </div>
+      <div>  _|||_  </div>
+    </div>
+    <div style="text-align:center">
+      <span class="light-dot light-green"></span>
+      <span class="light-dot light-gold"></span>
+      <span class="light-dot light-blue"></span>
+    </div>
+  </div>
 </div>
 
 <div class="wrap">
@@ -891,15 +833,14 @@ app.get('/', (req, res) => {
       </div>
     </div>
 
-    <!-- Hosting Section -->
     <div class="hosting-section">
       <div class="hosting-title">Where To Host</div>
       <div class="hosting-buttons">
-        <a class="hosting-btn" href="https://render.com" target="_blank">Render<br><span style="font-size:9px;opacity:.7">Free</span></a>
-        <a class="hosting-btn" href="https://railway.app" target="_blank">Railway<br><span style="font-size:9px;opacity:.7">$5/mo</span></a>
-        <a class="hosting-btn" href="https://heroku.com" target="_blank">Heroku<br><span style="font-size:9px;opacity:.7">Paid</span></a>
-        <a class="hosting-btn" href="https://katabump.com" target="_blank">KataBump<br><span style="font-size:9px;opacity:.7">Panel</span></a>
-        <a class="hosting-btn full" href="/api/download-project" download>Download Project ZIP</a>
+        <a class="hosting-btn" href="https://render.com" target="_blank">Render</a>
+        <a class="hosting-btn" href="https://railway.app" target="_blank">Railway</a>
+        <a class="hosting-btn" href="https://heroku.com" target="_blank">Heroku</a>
+        <a class="hosting-btn" href="https://katabump.com" target="_blank">KataBump</a>
+        <a class="hosting-btn full" href="/api/download-project">Download Project ZIP</a>
       </div>
     </div>
   </div>
@@ -915,34 +856,6 @@ let pollTimer = null;
 let currentMethod = 'pair';
 let currentId = null;
 
-/* ── Animated tree lights ──────────────────────── */
-function spawnLights(containerId, count = 20) {
-  const container = document.getElementById(containerId);
-  if (!container) return;
-  const colors = ['red', 'gold', 'blue', 'green'];
-  const positions = [
-    // Approximate positions matching the tree shape
-    [42, 40], [50, 40], [58, 40],
-    [38, 80], [46, 80], [54, 80], [62, 80],
-    [34, 120], [42, 120], [50, 120], [58, 120], [66, 120],
-    [30, 160], [38, 160], [46, 160], [54, 160], [62, 160], [70, 160],
-    [26, 200], [34, 200], [42, 200], [50, 200], [58, 200], [66, 200], [74, 200],
-    [22, 240], [30, 240], [38, 240], [46, 240], [54, 240], [62, 240], [70, 240], [78, 240]
-  ];
-  for (let i = 0; i < count; i++) {
-    const pos = positions[i % positions.length];
-    const light = document.createElement('div');
-    light.className = 'light ' + colors[i % colors.length];
-    light.style.left = pos[0] + '%';
-    light.style.top = pos[1] + 'px';
-    light.style.animationDelay = (i * 0.15) + 's';
-    container.appendChild(light);
-  }
-}
-spawnLights('lightsLeft', 24);
-spawnLights('lightsRight', 24);
-
-/* ── Progress steps ─────────────────────────────── */
 function setProgress(step) {
   document.querySelectorAll('.progress-step').forEach(el => {
     const n = parseInt(el.dataset.step);
@@ -951,7 +864,6 @@ function setProgress(step) {
   });
 }
 
-/* ── Tabs ──────────────────────────────────────── */
 function switchTab(method) {
   currentMethod = method;
   $('tabPair').classList.toggle('active', method === 'pair');
@@ -974,12 +886,12 @@ function showFailure(msg) {
   $('status1').textContent = msg || 'Something went wrong. Please try again.';
 }
 
-/* ── Pairing flow ──────────────────────────────── */
+// FIX: single backslash \d instead of \\d
 $('btnPair').onclick = async () => {
   const phone = $('phone').value.trim();
   if (!/^\d{8,15}$/.test(phone)) {
     $('status1').className = 'status err';
-    $('status1').textContent = 'Invalid number. Use digits only.';
+    $('status1').textContent = 'Invalid number. Use digits only, no +.';
     return;
   }
   $('btnPair').disabled = true;
@@ -1008,7 +920,6 @@ $('btnPair').onclick = async () => {
   }
 };
 
-/* ── QR flow ───────────────────────────────────── */
 $('btnQr').onclick = async () => {
   $('btnQr').disabled = true;
   $('status1').className = 'status loading';
@@ -1115,7 +1026,6 @@ function poll(id) {
   }, 1500);
 }
 
-/* ── Copy & Download ───────────────────────────── */
 $('copyBtn').onclick = async () => {
   try {
     await navigator.clipboard.writeText($('session').textContent);
@@ -1150,10 +1060,8 @@ $('downloadBtn').onclick = () => {
 </html>`);
 });
 
-/* ================= Health check ================= */
 app.get('/health', (req, res) => res.send('OK'));
 
-/* ================= Cleanup ================= */
 setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of sessions) {
