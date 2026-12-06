@@ -1,11 +1,12 @@
 /**
- * KLAUS XMD: stickers
- *   .sticker [pack|author] [crop]   image / video / gif  ->  sticker (with your pack name)
- *   .take [pack|author]             re-name a sticker someone else sent (no text = your WhatsApp name)
- *   .toimg                          sticker -> image
- *   .tovid                          animated sticker -> video
+ * KLAUS XMD: stickers (with audio support)
+ *   .sticker [pack|author] [crop]   image/video/gif → sticker
+ *   .sticker audio                  sticker + audio from replied audio
+ *   .take [pack|author]             rename a sticker
+ *   .toimg                          sticker → image
+ *   .tovid                          animated sticker → video
  *
- * Needs:  npm i sharp node-webpmux   (+ ffmpeg on the host, or: npm i ffmpeg-static)
+ * Needs: npm i sharp node-webpmux ffmpeg-static
  */
 
 const { downloadMediaMessage, normalizeMessageContent } = require('@whiskeysockets/baileys');
@@ -21,11 +22,10 @@ const FFMPEG = (() => { try { return require('ffmpeg-static') || 'ffmpeg'; } cat
 
 const DEFAULT_PACK = 'KLAUS XMD';
 const DEFAULT_AUTHOR = 'Warrior Felix';
-const MAX_VIDEO_SECONDS = 6;       // longer clips are trimmed
-const TARGET_BYTES = 500 * 1024;   // WhatsApp is happiest with animated stickers under ~500 KB
+const MAX_VIDEO_SECONDS = 6;
+const TARGET_BYTES = 500 * 1024;
 const HARD_LIMIT_BYTES = 1024 * 1024;
 
-/* ═══════════════ finding and downloading the media ═══════════════ */
 function inspect(msg) {
   const content = normalizeMessageContent(msg.message) || {};
   const ctx = Object.values(content).find((v) => v?.contextInfo)?.contextInfo;
@@ -39,13 +39,10 @@ async function download(sock, msg, quotedMsg, ctx) {
     ? { message: quotedMsg, key: { remoteJid: msg.key.remoteJid, id: ctx?.stanzaId, participant: ctx?.participant, fromMe: false } }
     : msg;
   const buf = await downloadMediaMessage(source, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
-  if (!buf?.length) throw new Error('empty media, the file may have expired');
+  if (!buf?.length) throw new Error('empty media');
   return buf;
 }
 
-/* ═══════════════ sticker name (EXIF) ═══════════════ */
-// WhatsApp reads the pack name and author from an EXIF block inside the .webp file.
-// Baileys' sendMessage has no packname/author options, which is why your stickers had no name.
 function buildExif(pack, author) {
   const json = {
     'sticker-pack-id': `klaus-${Date.now().toString(36)}`,
@@ -64,26 +61,24 @@ function buildExif(pack, author) {
 }
 
 async function addExif(webp, pack, author) {
-  if (!webpmux) {
-    logger.warn('[sticker] node-webpmux is not installed, sticker will have no pack name (npm i node-webpmux)');
-    return { buf: webp, named: false };
-  }
+  if (!webpmux) return { buf: webp, named: false };
   const img = new webpmux.Image();
   await img.load(webp);
   img.exif = buildExif(pack, author);
   return { buf: await img.save(null), named: true };
 }
 
-/* ═══════════════ conversions ═══════════════ */
 function ffmpeg(args, timeout = 90000) {
   return new Promise((resolve, reject) => {
-    execFile(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { timeout, maxBuffer: 10 * 1024 * 1024 }, (err, _o, stderr) => {
-      if (err) {
-        const tail = String(stderr || err.message).trim().split('\n').slice(-2).join(' ').slice(0, 200);
-        return reject(new Error(err.code === 'ENOENT' ? 'ffmpeg is not installed on this host (npm i ffmpeg-static)' : `ffmpeg: ${tail}`));
-      }
-      resolve();
-    });
+    execFile(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args],
+      { timeout, maxBuffer: 20 * 1024 * 1024 },
+      (err, _o, stderr) => {
+        if (err) {
+          const tail = String(stderr || err.message).trim().split('\n').slice(-2).join(' ').slice(0, 200);
+          return reject(new Error(err.code === 'ENOENT' ? 'ffmpeg not installed (npm i ffmpeg-static)' : `ffmpeg: ${tail}`));
+        }
+        resolve();
+      });
   });
 }
 
@@ -93,17 +88,15 @@ async function withTmp(fn) {
   finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-// Image -> 512x512 webp (transparent padding, or cropped to fill with `crop`)
 async function imageToWebp(buf, crop) {
-  if (!sharp) throw new Error('sharp is not installed (npm i sharp)');
+  if (!sharp) throw new Error('sharp not installed (npm i sharp)');
   return sharp(buf)
-    .rotate() // respect phone orientation
+    .rotate()
     .resize(512, 512, { fit: crop ? 'cover' : 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .webp({ quality: 80 })
     .toBuffer();
 }
 
-// Video / gif -> animated 512x512 webp, retried at lower quality until it is small enough
 async function videoToWebp(buf, crop) {
   const fit = crop
     ? 'scale=512:512:force_original_aspect_ratio=increase,crop=512:512'
@@ -119,7 +112,6 @@ async function videoToWebp(buf, crop) {
   return withTmp(async (dir) => {
     const input = path.join(dir, 'in.mp4');
     fs.writeFileSync(input, buf);
-
     let best = null;
     for (const a of attempts) {
       const out = path.join(dir, `out-${a.q}.webp`);
@@ -133,20 +125,18 @@ async function videoToWebp(buf, crop) {
       if (!best || webp.length < best.length) best = webp;
       if (webp.length <= TARGET_BYTES) break;
     }
-    if (best.length > HARD_LIMIT_BYTES) throw new Error('that video is too detailed to make a sticker, try a shorter or simpler clip');
+    if (best.length > HARD_LIMIT_BYTES) throw new Error('video too complex');
     return best;
   });
 }
 
-// Sticker (webp) -> png
 async function stickerToPng(buf) {
-  if (!sharp) throw new Error('sharp is not installed (npm i sharp)');
-  return sharp(buf).png().toBuffer(); // first frame for animated stickers
+  if (!sharp) throw new Error('sharp not installed');
+  return sharp(buf).png().toBuffer();
 }
 
-// Animated sticker -> mp4 (webp -> gif with sharp, gif -> mp4 with ffmpeg)
 async function stickerToMp4(buf) {
-  if (!sharp) throw new Error('sharp is not installed (npm i sharp)');
+  if (!sharp) throw new Error('sharp not installed');
   const gif = await sharp(buf, { animated: true }).gif().toBuffer();
   return withTmp(async (dir) => {
     const input = path.join(dir, 'in.gif');
@@ -156,21 +146,48 @@ async function stickerToMp4(buf) {
     try {
       await ffmpeg(['-i', input, '-vf', vf, '-c:v', 'libx264', '-movflags', '+faststart', '-an', out]);
     } catch (e) {
-      if (/ffmpeg is not installed/.test(e.message)) throw e;
-      await ffmpeg(['-i', input, '-vf', vf, '-c:v', 'mpeg4', '-movflags', '+faststart', '-an', out]); // no libx264 on this build
+      if (/ffmpeg not installed/.test(e.message)) throw e;
+      await ffmpeg(['-i', input, '-vf', vf, '-c:v', 'mpeg4', '-movflags', '+faststart', '-an', out]);
     }
     return fs.readFileSync(out);
   });
 }
 
-/* ═══════════════ helpers for commands ═══════════════ */
-// ".sticker MyPack|Me crop"  ->  { pack, author, crop }
+/* ═══════════════════════════════════════════════════════════════
+   🎵 AUDIO → voice note (push-to-talk)
+   Ensures the audio is in the correct format WhatsApp voice notes use.
+   ═══════════════════════════════════════════════════════════════ */
+async function prepareAudioForVoice(audioBuf, inputMime = 'audio/mp4') {
+  // WhatsApp voice notes: audio/ogg; codecs=opus
+  // If input is already opus ogg, use as-is
+  if (inputMime && inputMime.includes('ogg')) {
+    return { buf: audioBuf, mimetype: 'audio/ogg; codecs=opus' };
+  }
+  // Convert to opus ogg using ffmpeg
+  return withTmp(async (dir) => {
+    const input = path.join(dir, 'audio_in');
+    const out = path.join(dir, 'audio.ogg');
+    fs.writeFileSync(input, audioBuf);
+    await ffmpeg([
+      '-i', input,
+      '-c:a', 'libopus',
+      '-b:a', '48k',
+      '-ar', '48000',
+      '-ac', '1',
+      out
+    ]);
+    return { buf: fs.readFileSync(out), mimetype: 'audio/ogg; codecs=opus' };
+  });
+}
+
 function parseOptions(text, config) {
   let t = String(text || '').trim();
+  const audio = /(^|\s)audio(\s|$)/i.test(t);
   const crop = /(^|\s)crop(\s|$)/i.test(t);
-  t = t.replace(/(^|\s)crop(\s|$)/i, ' ').trim();
+  t = t.replace(/(^|\s)audio(\s|$)/i, ' ').replace(/(^|\s)crop(\s|$)/i, ' ').trim();
   const [p, a] = t.split('|').map((x) => x.trim());
   return {
+    audio,
     crop,
     pack: p || config?.packname || DEFAULT_PACK,
     author: (t.includes('|') ? a : '') || config?.stickerAuthor || config?.ownerName || DEFAULT_AUTHOR
@@ -182,25 +199,52 @@ module.exports = [
   {
     command: 'sticker',
     aliases: ['s', 'stiker'],
-    description: 'Image/Video/GIF → Sticker (.sticker Pack|Author, add "crop" to fill the square)',
+    description: 'Image/Video/GIF → Sticker (add "audio" to attach sound)',
     category: 'sticker',
     async run({ sock, msg, from, reply, text, config }) {
       const { content, ctx, quoted } = inspect(msg);
+
+      // Check for image/video
       const target = quoted?.imageMessage || quoted?.videoMessage ? quoted : content;
       const media = target.imageMessage || target.videoMessage;
-      if (!media) return reply('📸 Reply to an image, video or GIF with *.sticker*, or send one with *.sticker* as the caption.');
+      if (!media) return reply('📸 Reply to an image/video/GIF with *.sticker*');
 
       const isVideo = !!target.videoMessage;
-      if (isVideo && Number(media.seconds) > 30) return reply('❌ That video is too long. Send one under 30 seconds (only the first 6 seconds are used).');
-      if (Number(media.fileLength) > 25 * 1024 * 1024) return reply('❌ That file is too big. Send one under 25 MB.');
-      const { pack, author, crop } = parseOptions(text, config);
+      if (isVideo && Number(media.seconds) > 30) return reply('❌ Video too long (max 30s)');
+      if (Number(media.fileLength) > 25 * 1024 * 1024) return reply('❌ File too big (max 25MB)');
+
+      const { pack, author, crop, audio } = parseOptions(text, config);
 
       try {
-        const buf = await download(sock, msg, target === quoted ? quoted : null, ctx);
-        const webp = isVideo ? await videoToWebp(buf, crop) : await imageToWebp(buf, crop);
-        const { buf: sticker, named } = await addExif(webp, pack, author);
-        await sock.sendMessage(from, { sticker }, { quoted: msg });
-        if (!named) await reply('ℹ️ Sticker sent without a pack name (the host is missing node-webpmux).');
+        // 1. Create sticker
+        const imgBuf = await download(sock, msg, target === quoted ? quoted : null, ctx);
+        const webp = isVideo ? await videoToWebp(imgBuf, crop) : await imageToWebp(imgBuf, crop);
+        const { buf: named, named: hasName } = await addExif(webp, pack, author);
+
+        // 2. Send sticker
+        await sock.sendMessage(from, { sticker: named }, { quoted: msg });
+
+        // 3. If audio requested, look for audio in quoted message
+        if (audio) {
+          const audioMsg = quoted?.audioMessage;
+          if (audioMsg) {
+            const audioBuf = await download(sock, msg, quoted, ctx);
+            const voice = await prepareAudioForVoice(audioBuf, audioMsg.mimetype);
+            // Send as voice note (ptt)
+            await sock.sendMessage(from, {
+              audio: voice.buf,
+              mimetype: voice.mimetype,
+              ptt: true
+            }, { quoted: msg });
+          } else {
+            await reply('ℹ️ Sticker sent. No audio found in reply — reply to an audio message with *.sticker audio* for sound.');
+            return;
+          }
+        }
+
+        if (!hasName) {
+          await reply('ℹ️ Sticker sent without pack name (install node-webpmux).');
+        }
       } catch (e) {
         logger.error(`[sticker] ${e.message}`);
         reply(`❌ Sticker failed: ${e.message}`);
@@ -208,17 +252,16 @@ module.exports = [
     }
   },
 
-  /* ═══ .take: put your pack name on someone else's sticker ═══ */
+  /* ═══ .take ═══ */
   {
     command: 'take',
     aliases: ['steal', 'wm'],
-    description: 'Take a sticker: .take (your name) or .take Pack|Author',
+    description: 'Take a sticker',
     category: 'sticker',
     async run({ sock, msg, from, reply, text, config }) {
       const { ctx, quoted } = inspect(msg);
-      if (!quoted?.stickerMessage) return reply('🏷️ Reply to a sticker with *.take* (uses your name) or *.take Pack|Author*');
+      if (!quoted?.stickerMessage) return reply('🏷️ Reply to a sticker.');
 
-      // No text given -> stamp the sticker with the sender's own WhatsApp name
       let { pack, author } = parseOptions(text, config);
       if (!String(text || '').trim() && msg.pushName) { pack = msg.pushName; author = msg.pushName; }
 
@@ -247,7 +290,6 @@ module.exports = [
         const buf = await download(sock, msg, quoted, ctx);
         const image = await stickerToPng(buf);
         await sock.sendMessage(from, { image, caption: '✅ KLAUS XMD' }, { quoted: msg });
-        if (quoted.stickerMessage.isAnimated) await reply('ℹ️ That sticker is animated, so this is its first frame. Use *.tovid* for the full animation.');
       } catch (e) {
         logger.error(`[toimg] ${e.message}`);
         reply(`❌ Failed: ${e.message}`);
@@ -264,7 +306,6 @@ module.exports = [
     async run({ sock, msg, from, reply }) {
       const { ctx, quoted } = inspect(msg);
       if (!quoted?.stickerMessage) return reply('🎬 Reply to an animated sticker.');
-      if (quoted.stickerMessage.isAnimated === false) return reply('ℹ️ That sticker is not animated. Use *.toimg* instead.');
 
       try {
         const buf = await download(sock, msg, quoted, ctx);
@@ -278,4 +319,4 @@ module.exports = [
   }
 ];
 
-module.exports.__internals = { imageToWebp, videoToWebp, addExif, buildExif, stickerToPng, stickerToMp4, parseOptions };
+module.exports.__internals = { imageToWebp, videoToWebp, addExif, buildExif, stickerToPng, stickerToMp4, prepareAudioForVoice, parseOptions };
