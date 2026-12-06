@@ -19,7 +19,7 @@
 
 <br/><br/>
 
-<img src="https://files.catbox.moe/ndm2q0.jpg" alt="KLAUS XMD" width="620"/>
+<img src="https://files.catbox.moe/yy3b05.jpg" alt="KLAUS XMD" width="620"/>
 
 <br/><br/>
 
