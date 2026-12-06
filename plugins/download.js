@@ -8,16 +8,14 @@ const os = require('os');
 const path = require('path');
 
 const API = 'https://prexzyapis.com';
-const API_KEY = process.env.PREXZY_APIKEY || ''; // only if the provider gives you a key
+const API_KEY = process.env.PREXZY_APIKEY || '';
 const MAX_BYTES = 100 * 1024 * 1024;
 
-// Where YouTube cookies live (set with .setcookies, or put a cookies.txt here yourself)
 const COOKIES_FILE = process.env.YTDLP_COOKIES || path.join(__dirname, '..', 'cookies.txt');
-let memoryCookies = null; // used if the host's disk is read-only
-const DL_MAX_VIDEO_S = 10 * 60;  // longer videos are too big for WhatsApp, so refuse before downloading
+let memoryCookies = null;
+const DL_MAX_VIDEO_S = 10 * 60;
 const DL_MAX_AUDIO_S = 20 * 60;
 
-// "⏱️ 3:00\n", or nothing at all when YouTube gave no duration (was printing an empty "⏱️ ")
 const infoDuration = (info) => {
   const d = info.timestamp || (info.seconds ? fmtDuration(info.seconds) : '');
   return d ? `⏱️ ${d}\n` : '';
@@ -30,7 +28,6 @@ const fmtDuration = (sec) => {
 };
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
-/* ── Helpers ────────────────────────────────────────────────── */
 const pickUrl = (d) =>
   d?.download_url || d?.url || d?.result?.download_url || d?.result?.url || d?.data?.url || d?.data?.download_url;
 
@@ -51,7 +48,6 @@ async function getJson(url, timeout = 30000) {
   }
 }
 
-// Calls the main API (adds your key if PREXZY_APIKEY is set)
 function apiGet(path, timeout = 60000) {
   const sep = path.includes('?') ? '&' : '?';
   return getJson(`${API}${path}${API_KEY ? `${sep}apikey=${encodeURIComponent(API_KEY)}` : ''}`, timeout);
@@ -69,7 +65,6 @@ async function downloadBuffer(url, timeout = 60000) {
   }
 }
 
-// Thumbnails must never kill a download
 async function trySendImage(sock, from, url, caption, msg) {
   if (!url) return;
   try {
@@ -79,44 +74,48 @@ async function trySendImage(sock, from, url, caption, msg) {
   }
 }
 
-/* Tries each stage in order; the first one returning a real file wins */
-async function runStages(stages, minSize = 10000) {
+/* ═══════════════════════════════════════════════════════════════
+   📊 runStages — WITH DEBUG LOGGING
+   ═══════════════════════════════════════════════════════════════ */
+async function runStages(stages, minSize = 10000, label = 'unknown') {
   const errors = [];
-  for (const stage of stages) {
+  for (let i = 0; i < stages.length; i++) {
     try {
-      const r = await stage();
+      const r = await stages[i]();
       const out = Buffer.isBuffer(r) ? { buf: r } : r;
-      if (out?.buf && out.buf.length >= minSize) return out;
-      errors.push('file too small');
+      if (out?.buf && out.buf.length >= minSize) {
+        logger.info(`[${label}] Stage ${i + 1} ✅ SUCCEEDED (${(out.buf.length / 1024).toFixed(1)} KB)`);
+        return out;
+      }
+      logger.warn(`[${label}] Stage ${i + 1} ⚠️ file too small (${out?.buf?.length || 0} bytes)`);
+      errors.push(`stage ${i + 1}: file too small`);
     } catch (e) {
+      logger.error(`[${label}] Stage ${i + 1} ❌ FAILED: ${e.message}`);
       errors.push(e.message);
     }
   }
   throw new Error(errors.join(' | '));
 }
 
-// What the user sees in chat (full details are in the console log)
 function failText(e) {
   const m = e.message || '';
   if (/bot-check/.test(m)) {
     return /soundcloud:/.test(m)
-      ? '❌ YouTube is blocking this bot\'s server, and SoundCloud had no match for this song either. Try the song name with the artist, or the owner can add YouTube cookies (see the logs).'
-      : '❌ YouTube is blocking this bot\'s server right now. The owner needs to add cookies or a proxy (see the logs).';
+      ? '❌ YouTube is blocking this bot\'s server. Try the song name with the artist, or ask the owner to add cookies.'
+      : '❌ YouTube is blocking this bot\'s server. Ask the owner to add cookies (see logs).';
   }
   return `❌ Failed: ${m.slice(0, 300)}`;
 }
 
-// "Faded (Official Video) [HD]" -> "Faded"
 const cleanTitle = (t = '') => t.replace(/[\(\[][^)\]]*[\)\]]/g, ' ').replace(/\s+/g, ' ').trim() || t;
 
-// Pick a WhatsApp-friendly mimetype from the file's first bytes (SoundCloud gives mp3/aac/opus, not always m4a)
 function sniffAudioMime(buf) {
   if (buf.slice(0, 3).toString() === 'ID3' || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) return 'audio/mpeg';
   if (buf.slice(0, 4).toString() === 'OggS') return 'audio/ogg; codecs=opus';
   return 'audio/mp4';
 }
 
-/* ── Local downloaders (run from the bot's own IP) ──────────── */
+/* ── yt-dlp setup ───────────────────────────────────────────── */
 const BIN_DIR = path.join(__dirname, '..', 'bin');
 
 const run = (cmd, args, opts = {}) =>
@@ -125,7 +124,6 @@ const run = (cmd, args, opts = {}) =>
       err ? reject(err) : resolve(stdout));
   });
 
-// Standalone yt-dlp builds (no Python needed)
 const YTDLP_ASSET = (() => {
   const { platform, arch } = process;
   if (platform === 'win32') return 'yt-dlp.exe';
@@ -137,10 +135,9 @@ const YTDLP_ASSET = (() => {
 let ytDlpPromise = null;
 let ytDlpFailedAt = 0;
 
-/* Finds yt-dlp (YTDLP_PATH, PATH, ./bin) or downloads the standalone binary into ./bin once */
 function ensureYtDlp() {
   if (Date.now() - ytDlpFailedAt < 10 * 60 * 1000) {
-    return Promise.reject(new Error('yt-dlp unavailable (install failed recently, retrying in a few minutes)'));
+    return Promise.reject(new Error('yt-dlp unavailable (install failed recently)'));
   }
   if (!ytDlpPromise) {
     ytDlpPromise = (async () => {
@@ -159,7 +156,7 @@ function ensureYtDlp() {
       fs.writeFileSync(tmp, Buffer.from(res.data));
       fs.chmodSync(tmp, 0o755);
       fs.renameSync(tmp, local);
-      await run(local, ['--version']); // sanity check that it actually runs here
+      await run(local, ['--version']);
       return local;
     })().catch((e) => {
       ytDlpPromise = null;
@@ -178,7 +175,6 @@ async function viaYtDlp(url, kind) {
   const ffmpeg = await hasFfmpeg();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'klaus-dl-'));
 
-  // Without ffmpeg we can only take single-file formats (video+audio already together)
   const format = kind === 'audio'
     ? 'ba[ext=m4a]/ba/b'
     : ffmpeg
@@ -190,12 +186,11 @@ async function viaYtDlp(url, kind) {
     ...(kind === 'video' && ffmpeg ? ['--merge-output-format', 'mp4'] : []),
     '-o', path.join(dir, 'out.%(ext)s')
   ];
-  // Optional: YouTube cookies (logged-in session), a proxy, or extra yt-dlp flags
   const cookieFile = fs.existsSync(COOKIES_FILE) ? COOKIES_FILE : null;
-  const cookieB64 = process.env.YTDLP_COOKIES_B64; // for hosts where you can't upload files
+  const cookieB64 = process.env.YTDLP_COOKIES_B64;
   const haveCookies = !!(cookieB64 || cookieFile || memoryCookies);
   if (haveCookies) {
-    const copy = path.join(dir, 'cookies.txt'); // yt-dlp rewrites its cookie file, so give it a throwaway copy
+    const copy = path.join(dir, 'cookies.txt');
     if (cookieFile) fs.copyFileSync(cookieFile, copy);
     else if (cookieB64) fs.writeFileSync(copy, Buffer.from(cookieB64, 'base64'));
     else fs.writeFileSync(copy, memoryCookies);
@@ -204,12 +199,9 @@ async function viaYtDlp(url, kind) {
   if (process.env.YTDLP_PROXY) base.push('--proxy', process.env.YTDLP_PROXY);
   if (process.env.YTDLP_ARGS) base.push(...process.env.YTDLP_ARGS.split(/\s+/).filter(Boolean));
 
-  // Current yt-dlp needs a JS runtime for YouTube; this bot already has Node
   const opts = { timeout: 180000, maxBuffer: 10 * 1024 * 1024 };
   const BOT_CHECK = /confirm you.?re not a bot|sign in to confirm/i;
 
-  // If YouTube answers with the bot check, retry with other player clients (these need no PO token in current yt-dlp).
-  // It is best-effort: the check is mostly about the server's IP, so it can still fail.
   const clientSets = /youtu\.?be/.test(url) && !/player_client/.test(process.env.YTDLP_ARGS || '')
     ? [null, 'tv,web_safari,web_embedded', 'ios_producer,visionos,tv_downgraded']
     : [null];
@@ -219,7 +211,6 @@ async function viaYtDlp(url, kind) {
     try {
       await run(bin, [...base, ...extra, '--js-runtimes', `node:${process.execPath}`, url], opts);
     } catch (e) {
-      // very old yt-dlp doesn't know --js-runtimes
       if (/no such option/i.test(String(e.stderr || e.message))) await run(bin, [...base, ...extra, url], opts);
       else throw e;
     }
@@ -231,7 +222,7 @@ async function viaYtDlp(url, kind) {
       try { await attempt(clients); lastErr = null; break; }
       catch (e) {
         lastErr = e;
-        if (!BOT_CHECK.test(String(e.stderr || e.message))) throw e; // a different problem, don't keep retrying
+        if (!BOT_CHECK.test(String(e.stderr || e.message))) throw e;
       }
     }
     if (lastErr) throw lastErr;
@@ -254,13 +245,13 @@ async function viaYtDlp(url, kind) {
   }
 }
 
+/* ── ytdl-core (works from bot's own IP) ───────────────────── */
 async function viaYtdlCore(url, kind) {
   let mod;
   try { mod = require('@distube/ytdl-core'); }
   catch { throw new Error('ytdl-core: not installed'); }
-  // Different versions export the function differently
   const ytdl = typeof mod === 'function' ? mod : (mod.default || mod.ytdl);
-  if (typeof ytdl !== 'function') throw new Error(`ytdl-core: unsupported export (${Object.keys(mod || {}).slice(0, 5).join(',') || typeof mod}); remove the package`);
+  if (typeof ytdl !== 'function') throw new Error(`ytdl-core: unsupported export; remove package`);
 
   const stream = ytdl(url, kind === 'audio'
     ? { filter: 'audioonly', quality: 'highestaudio' }
@@ -273,15 +264,22 @@ async function viaYtdlCore(url, kind) {
     if (size > MAX_BYTES) { stream.destroy(); throw new Error('ytdl-core: file too large'); }
     chunks.push(c);
   }
+  if (chunks.length === 0) throw new Error('ytdl-core: empty stream');
   return Buffer.concat(chunks);
 }
 
-/* ── YouTube: yt-dlp → API → SoundCloud (audio only) → ytdl-core ── */
-// yt-dlp goes first: the API's googlevideo links are tied to the API server's IP, so downloading them from here 403s.
-// If YouTube blocks this server (bot-check), audio requests fall back to a SoundCloud search of the same title.
+/* ═══════════════════════════════════════════════════════════════
+   🎬 YOUTUBE — REORDERED: ytdl-core FIRST
+   ═══════════════════════════════════════════════════════════════ */
 async function getYouTubeMedia(url, kind, query) {
   const stages = [
+    // ✅ STAGE 1: ytdl-core — works from bot's IP, no API, no IP lock
+    () => viaYtdlCore(url, kind),
+
+    // STAGE 2: yt-dlp — works only if cookies uploaded
     () => viaYtDlp(url, kind),
+
+    // STAGE 3: PrexzyAPIs — 403 due to IP-locked googlevideo URL
     async () => {
       const data = await apiGet(`/download/${kind === 'audio' ? 'ytmp3' : 'ytmp4'}?url=${encodeURIComponent(url)}`);
       const mediaUrl = pickUrl(data);
@@ -289,6 +287,8 @@ async function getYouTubeMedia(url, kind, query) {
       return downloadBuffer(mediaUrl, 120000);
     }
   ];
+
+  // Audio only: SoundCloud fallback
   if (kind === 'audio' && query) {
     stages.push(async () => {
       try {
@@ -298,11 +298,11 @@ async function getYouTubeMedia(url, kind, query) {
       }
     });
   }
-  stages.push(() => viaYtdlCore(url, kind));
-  return runStages(stages, kind === 'audio' ? 5000 : 10000); // -> { buf, source? }
+
+  return runStages(stages, kind === 'audio' ? 5000 : 10000, kind === 'audio' ? 'play' : 'ytmp4');
 }
 
-/* ── TikTok: API → tikwm → yt-dlp ───────────────────────────── */
+/* ── TikTok: PrexzyAPIs → tikwm → yt-dlp ───────────────────── */
 async function getTikTok(url) {
   return runStages([
     async () => {
@@ -323,10 +323,10 @@ async function getTikTok(url) {
       return { buf: await downloadBuffer(video), title: d?.title, cover: d?.cover };
     },
     async () => ({ buf: await viaYtDlp(url, 'video') })
-  ]);
+  ], 10000, 'tiktok');
 }
 
-/* ── Facebook: API → yt-dlp ─────────────────────────────────── */
+/* ── Facebook: PrexzyAPIs → yt-dlp ─────────────────────────── */
 async function getFacebook(url) {
   const { buf } = await runStages([
     async () => {
@@ -336,11 +336,11 @@ async function getFacebook(url) {
       return downloadBuffer(video);
     },
     () => viaYtDlp(url, 'video')
-  ]);
+  ], 10000, 'fb');
   return buf;
 }
 
-/* ── Spotify: API → YouTube match of the same song ──────────── */
+/* ── Spotify: PrexzyAPIs → oEmbed + YouTube ────────────────── */
 async function getSpotify(url) {
   const meta = {};
   const { buf } = await runStages([
@@ -354,7 +354,6 @@ async function getSpotify(url) {
       return downloadBuffer(audioUrl);
     },
     async () => {
-      // Spotify's oEmbed is public: get the song title, then fetch that song's audio from YouTube
       const o = await getJson(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`, 15000);
       if (!o?.title) throw new Error('spotify oEmbed: no title');
       const { videos } = await yts(`${o.title} audio`);
@@ -363,11 +362,11 @@ async function getSpotify(url) {
       meta.thumb = o.thumbnail_url;
       return (await getYouTubeMedia(videos[0].url, 'audio', o.title)).buf;
     }
-  ], 5000);
+  ], 5000, 'spotify');
   return { buf, ...meta };
 }
 
-/* ── YouTube cookies: send the file to the bot instead of uploading it to the host ── */
+/* ── Cookie commands ──────────────────────────────────────── */
 function parseCookies(text) {
   const rows = String(text).split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#') || l.startsWith('#HttpOnly_'));
   const yt = rows.filter((l) => /youtube\.com|google\.com/.test(l) && l.split('\t').length >= 7);
@@ -380,7 +379,7 @@ const cookieCommands = [
   {
     command: 'setcookies',
     aliases: ['ytcookies', 'setcookie'],
-    description: 'Owner: give the bot YouTube cookies (send cookies.txt with this as the caption, or reply to it)',
+    description: 'Owner: give the bot YouTube cookies',
     category: 'owner',
     owner: true,
     async run({ sock, msg, reply, isOwner, args }) {
@@ -399,11 +398,11 @@ const cookieCommands = [
       if (!doc) {
         return reply(
           '🍪 *Send the cookies file to the bot*\n\n' +
-          '1. Private browser window → sign in to YouTube (use a spare Google account)\n' +
-          '2. Open youtube.com/robots.txt in that same window\n' +
-          '3. Export cookies.txt with a cookies extension, then close the window\n' +
-          '4. Send the file here with the caption *.setcookies* (or reply to it with *.setcookies*)\n\n' +
-          'Check it with *.cookiestatus*. Delete the file from the chat afterwards.'
+          '1. Private browser → sign in to YouTube\n' +
+          '2. Open youtube.com/robots.txt\n' +
+          '3. Export cookies.txt\n' +
+          '4. Send it with caption *.setcookies*\n\n' +
+          'Check with *.cookiestatus*.'
         );
       }
 
@@ -412,17 +411,17 @@ const cookieCommands = [
           ? msg
           : { message: quoted, key: { remoteJid: msg.key.remoteJid, id: ctx.stanzaId, participant: ctx.participant, fromMe: false } };
         const buf = await downloadMediaMessage(source, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
-        if (!buf?.length || buf.length > 2 * 1024 * 1024) return reply('❌ That file is empty or too big for a cookies file.');
+        if (!buf?.length || buf.length > 2 * 1024 * 1024) return reply('❌ File empty or too big.');
 
         const info = parseCookies(buf.toString('utf8'));
-        if (!info.total) return reply('❌ That does not look like a Netscape cookies.txt with YouTube cookies. Export it again from youtube.com.');
-        if (!info.auth) return reply('⚠️ No login cookies found, so you were probably not signed in when exporting. Sign in first, then export again.');
+        if (!info.total) return reply('❌ Not a valid Netscape cookies.txt with YouTube cookies.');
+        if (!info.auth) return reply('⚠️ No login cookies. Sign in first, then export.');
 
         try { fs.writeFileSync(COOKIES_FILE, buf, { mode: 0o600 }); memoryCookies = null; }
-        catch { memoryCookies = buf; } // read-only host: keep it in memory until restart
+        catch { memoryCookies = buf; }
 
-        const when = info.soonest ? `\n⏳ Login cookies expire: ${new Date(info.soonest * 1000).toLocaleDateString('en-GB')}` : '';
-        await reply(`✅ YouTube cookies saved (${info.total} cookies, ${info.auth} login).${when}\nTry *.ytmp4* now. Please delete the cookies file from this chat.`);
+        const when = info.soonest ? `\n⏳ Expires: ${new Date(info.soonest * 1000).toLocaleDateString('en-GB')}` : '';
+        await reply(`✅ YouTube cookies saved (${info.total} cookies, ${info.auth} login).${when}\nTry *.ytmp4* now.`);
       } catch (e) {
         logger.error(`[setcookies] ${e.message}`);
         reply(`❌ Could not read that file: ${e.message}`);
@@ -432,7 +431,7 @@ const cookieCommands = [
   {
     command: 'cookiestatus',
     aliases: ['ytstatus'],
-    description: 'Owner: check the saved YouTube cookies',
+    description: 'Owner: check saved YouTube cookies',
     category: 'owner',
     owner: true,
     async run({ reply, isOwner }) {
@@ -440,24 +439,27 @@ const cookieCommands = [
       let buf = null;
       try { buf = fs.readFileSync(COOKIES_FILE); } catch {}
       buf = buf || memoryCookies;
-      if (!buf) return reply('🍪 No YouTube cookies saved. Use *.setcookies* for instructions.');
+      if (!buf) return reply('🍪 No YouTube cookies saved. Use *.setcookies*.');
       const info = parseCookies(buf.toString('utf8'));
       const exp = info.soonest ? new Date(info.soonest * 1000) : null;
       const expired = exp && exp.getTime() < Date.now();
       reply(
         `🍪 *YouTube cookies*\n` +
         `📦 ${info.total} cookies, ${info.auth} login\n` +
-        `${memoryCookies && !fs.existsSync(COOKIES_FILE) ? '💾 kept in memory only (lost on restart)\n' : ''}` +
-        `${exp ? `⏳ Login cookies ${expired ? '*EXPIRED* on' : 'expire'}: ${exp.toLocaleDateString('en-GB')}` : '⏳ No expiry date found'}`
+        `${memoryCookies && !fs.existsSync(COOKIES_FILE) ? '💾 in memory only\n' : ''}` +
+        `${exp ? `⏳ ${expired ? '*EXPIRED* on' : 'expire'}: ${exp.toLocaleDateString('en-GB')}` : '⏳ No expiry found'}`
       );
     }
   }
 ];
 
+/* ═══════════════════════════════════════════════════════════════
+   EXPORTS
+   ═══════════════════════════════════════════════════════════════ */
 module.exports = [
   ...cookieCommands,
 
-  /* ═══ 🎬 YTMP4 ═══ */
+  /* 🎬 YTMP4 */
   {
     command: 'ytmp4',
     aliases: ['ytvideo'],
@@ -474,9 +476,9 @@ module.exports = [
 
       if (info.seconds > DL_MAX_VIDEO_S) {
         return reply(
-          `⏱️ That video is *${fmtDuration(info.seconds)}* long.\n` +
-          `I can only download videos up to ${fmtDuration(DL_MAX_VIDEO_S)} (WhatsApp's size limit).\n\n` +
-          `💡 Try a shorter video, or use *.play* for audio (up to ${fmtDuration(DL_MAX_AUDIO_S)}).`
+          `⏱️ Video is *${fmtDuration(info.seconds)}* long.\n` +
+          `Max: ${fmtDuration(DL_MAX_VIDEO_S)}.\n\n` +
+          `💡 Try shorter or use *.play* for audio.`
         );
       }
 
@@ -497,7 +499,7 @@ module.exports = [
     }
   },
 
-  /* ═══ 🎵 PLAY / YTMP3 ═══ */
+  /* 🎵 PLAY */
   {
     command: 'play',
     aliases: ['ytmp3', 'song', 'audio'],
@@ -516,7 +518,7 @@ module.exports = [
       if (info.seconds > DL_MAX_AUDIO_S) {
         return reply(
           `⏱️ *${info.title}* is *${fmtDuration(info.seconds)}* long.\n` +
-          `I can only send audio up to ${fmtDuration(DL_MAX_AUDIO_S)} (WhatsApp's size limit). Try a shorter track.`
+          `Max: ${fmtDuration(DL_MAX_AUDIO_S)}.`
         );
       }
 
@@ -526,7 +528,7 @@ module.exports = [
       try {
         const { buf, source } = await getYouTubeMedia(info.url, 'audio', info.title);
         if (source === 'soundcloud') {
-          await reply('ℹ️ YouTube is blocking this server, so this is the SoundCloud version of the song.');
+          await reply('ℹ️ YouTube blocked this server, using SoundCloud version.');
         }
         await sock.sendMessage(from, {
           audio: buf,
@@ -540,7 +542,7 @@ module.exports = [
     }
   },
 
-  /* ═══ 🎵 TIKTOK ═══ */
+  /* 🎵 TIKTOK */
   {
     command: 'tiktok',
     aliases: ['tt'],
@@ -566,7 +568,7 @@ module.exports = [
     }
   },
 
-  /* ═══ 📘 FACEBOOK ═══ */
+  /* 📘 FACEBOOK */
   {
     command: 'fb',
     aliases: ['facebook'],
@@ -590,7 +592,7 @@ module.exports = [
     }
   },
 
-  /* ═══ 🎧 SPOTIFY ═══ */
+  /* 🎧 SPOTIFY */
   {
     command: 'spotify',
     aliases: ['sp'],
