@@ -4,7 +4,6 @@ const path = require('path');
 
 const TOGGLE_FEATURES = ['antilink', 'antispam', 'antibot', 'antidelete', 'antitag', 'welcome', 'goodbye'];
 
-/* Helper: check if sender is admin or owner */
 async function isAdmin(sock, from, sender, config) {
   const ownerNum = String(sender).split('@')[0].split(':')[0].replace(/\D/g, '');
   if (config.owner?.map(n => String(n).replace(/\D/g, '')).includes(ownerNum)) return true;
@@ -24,7 +23,10 @@ module.exports = [
     aliases: ['config'],
     description: 'View all settings',
     category: 'settings',
-    async run({ sock, from, reply, isGroup }) {
+    async run({ sock, from, reply, isGroup, config }) {
+      const bot = getBot();
+      const modeLabel = (bot.mode || 'public').toUpperCase();
+
       if (!isGroup) {
         const u = getUser(from);
         return reply(
@@ -34,7 +36,9 @@ module.exports = [
 🌐 Language   : *${u.settings.language}*
 🔔 Notifications: *${u.settings.notifications ? 'ON' : 'OFF'}*
 😴 AFK        : *${u.afk ? 'since ' + new Date(u.afk).toLocaleString() : 'off'}*
-⚠️ Warnings   : *${u.warnings || 0}*`
+⚠️ Warnings   : *${u.warnings || 0}*
+
+🌍 *Bot Mode* : *${modeLabel}*`
         );
       }
       const g = getGroup(from);
@@ -50,7 +54,55 @@ module.exports = [
 👋 Goodbye   : *${g.goodbye ? 'ON ✅' : 'OFF ❌'}*
 🔞 NSFW      : *${g.settings.nsfw ? 'ON ✅' : 'OFF ❌'}*
 
+🌍 *Bot Mode* : *${modeLabel}*
+
 💡 Use *.toggle <feature>* to change`
+      );
+    }
+  },
+
+  /* ═══════════════════════════════════════════════════════════
+     🎛 MODE — public / private
+     ═══════════════════════════════════════════════════════════ */
+  {
+    command: 'mode',
+    aliases: ['setmode', 'botmode'],
+    description: 'Switch bot mode: public or private (owner only)',
+    category: 'settings',
+    owner: true,
+    async run({ reply, args, isOwner }) {
+      if (!isOwner) return reply('❌ Owner only.');
+      const mode = args[0]?.toLowerCase();
+      const current = getBot().mode || 'public';
+
+      if (!mode) {
+        return reply(
+`🎛 *BOT MODE*
+━━━━━━━━━━━━━━━
+Current: *${current.toUpperCase()}*
+
+*Usage:*
+• \`.mode public\` — everyone can use the bot
+• \`.mode private\` — only owner can use the bot`
+        );
+      }
+
+      if (!['public', 'private'].includes(mode)) {
+        return reply(`❌ Invalid mode: *${mode}*\n\nChoose: *public* or *private*`);
+      }
+
+      setBot({ mode });
+
+      const desc = mode === 'public'
+        ? '✅ *PUBLIC MODE*\n\nAll users can use the bot.'
+        : '🔒 *PRIVATE MODE*\n\nOnly the owner can use the bot.\nOthers will be silently ignored.';
+
+      reply(
+`🎛 *MODE UPDATED*
+━━━━━━━━━━━━━━━
+New mode: *${mode.toUpperCase()}*
+
+${desc}`
       );
     }
   },
@@ -114,15 +166,14 @@ module.exports = [
       if (newPrefix.length > 3) return reply('❌ Prefix must be 1-3 characters.');
 
       config.prefix = newPrefix;
-      // Update config file
       try {
         const cfgPath = path.join(__dirname, '..', 'config.js');
         let content = fs.readFileSync(cfgPath, 'utf8');
         content = content.replace(/prefix:\s*['"`][^'"`]*['"`]/, `prefix: '${newPrefix}'`);
         fs.writeFileSync(cfgPath, content);
-        reply(`✅ *Prefix updated* → \`${newPrefix}\`\n\n_Restart recommended for full effect._`);
+        reply(`✅ *Prefix updated* → \`${newPrefix}\`\n\n_Restart recommended._`);
       } catch (e) {
-        reply(`✅ Prefix set to \`${newPrefix}\` (in memory only — config file not writable)`);
+        reply(`✅ Prefix set to \`${newPrefix}\` (memory only)`);
       }
     }
   },
@@ -213,6 +264,9 @@ module.exports = [
         const u = getUser(sender);
         return reply(`⚙️ *Your name:* ${u.name || '_not set_'}`);
       }
+      if (key === 'mode') {
+        return reply(`⚙️ *Bot mode:* ${(getBot().mode || 'public').toUpperCase()}`);
+      }
       if (isGroup && ['welcome', 'goodbye'].includes(key)) {
         const g = getGroup(from);
         const val = key === 'welcome' ? g.welcomeMsg : g.goodbyeMsg;
@@ -244,7 +298,7 @@ module.exports = [
   },
 
   /* ═══════════════════════════════════════════════════════════
-     BACKUP SETTINGS (export JSON)
+     BACKUP SETTINGS
      ═══════════════════════════════════════════════════════════ */
   {
     command: 'backup',
