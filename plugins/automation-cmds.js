@@ -1,18 +1,10 @@
-/**
- * KLAUS XMD: automation commands (owner only)
- *
- * This file always loads, even if lib/automation.js, lib/database.js or lib/logger.js are old
- * or broken. When something is wrong the commands tell you what in chat instead of vanishing.
- */
-
-/* ── safe imports (a failure here must never stop this file from loading) ── */
 const loadErrors = [];
 let db = {};
 let lib = {};
 try { db = require('../lib/database'); } catch (e) { loadErrors.push(`lib/database.js: ${e.message}`); }
 try { lib = require('../lib/automation'); } catch (e) { loadErrors.push(`lib/automation.js: ${e.message}`); }
 
-const LIB_NEEDS = ['startAutoBio', 'stopAutoBio', 'startAlwaysOnline', 'stopAlwaysOnline', 'attachAutomation', 'isAttached'];
+const LIB_NEEDS = ['startAutoBio', 'stopAutoBio', 'startAlwaysOnline', 'stopAlwaysOnline', 'attachAutomation', 'isAttached', 'saveStatus'];
 const missingLib = () => LIB_NEEDS.filter((n) => typeof lib[n] !== 'function');
 
 const getBot = async () => (typeof db.getBot === 'function' ? (await Promise.resolve(db.getBot())) || {} : {});
@@ -21,7 +13,6 @@ const setBot = async (o) => {
   return Promise.resolve(db.setBot(o));
 };
 
-/* ── owner check that does not depend on one fragile flag ── */
 const digits = (x) => String(x || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
 const ownerNumbers = (config) =>
   [].concat(config?.owner || [], String(process.env.OWNER_NUMBER || '').split(','))
@@ -29,14 +20,12 @@ const ownerNumbers = (config) =>
 const isOwnerCtx = ({ isOwner, msg, config, sender }) =>
   !!(isOwner || msg?.key?.fromMe || (sender && ownerNumbers(config).includes(digits(sender))));
 
-/* ── settings ── */
 const DEFAULT_POOL = [
   '❤️', '🔥', '💯', '😍', '👏', '😂', '🥰', '😎', '🤩', '👍', '🙌', '💪', '✨', '🎉',
   '💖', '😁', '🤝', '🙏', '😮', '💙', '💚', '💜', '🧡', '⚡', '🌟', '👌', '🤗', '😇', '🥳', '💫'
 ];
 const MAX_POOL = 30;
 
-// keys that lib/automation.js may force ON (see FORCE_ALWAYS_ON there)
 const forcedKeys = () => (lib.FORCE_ALWAYS_ON && Array.isArray(lib.ALWAYS_ON_KEYS) ? lib.ALWAYS_ON_KEYS : []);
 
 const TOGGLES = {
@@ -48,7 +37,8 @@ const TOGGLES = {
   autotyping:     { label: '⌨️ AutoTyping', aliases: [] },
   autobio:        { label: '🎵 AutoBio Rotator', aliases: [] },
   autoblock:      { label: '🛡️ AutoBlock Spammers', aliases: [] },
-  statusreact:    { label: '😀 Status Reaction', aliases: ['autostatusreact', 'autoreactstatus', 'statusautoreact', 'reactstatus'] }
+  statusreact:    { label: '😀 Status Reaction', aliases: ['autostatusreact', 'autoreactstatus', 'statusautoreact', 'reactstatus'] },
+  autosavestatus: { label: '💾 Auto-Save Status', aliases: ['autosavestat', 'autoss'] }
 };
 
 const parseMode = (v) => {
@@ -58,21 +48,24 @@ const parseMode = (v) => {
   return null;
 };
 
-// "❤️🔥 💯 👨‍💻" -> ['❤️','🔥','💯','👨‍💻'] (no spaces needed, ignores normal text, works on any Node version)
-const splitEmojis = (s = '') =>
-  Array.from(
-    String(s).matchAll(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/gu),
-    (m) => m[0]
-  );
+const splitEmojis = (s = '') => {
+  try {
+    return Array.from(
+      String(s).matchAll(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/gu),
+      (m) => m[0]
+    );
+  } catch {
+    return String(s).split(/\s+/).filter(Boolean);
+  }
+};
 
-// Settings as the bot really uses them (lib applies the always-on override when it is available)
 const getSafe = async () => {
   const b = typeof lib.getEffectiveSettings === 'function'
     ? (await lib.getEffectiveSettings()) || {}
     : await getBot();
   return {
     ...b,
-    statusEmoji: b.statusEmoji || '', // empty = random emoji each time
+    statusEmoji: b.statusEmoji || '',
     reactEmojis: Array.isArray(b.reactEmojis) && b.reactEmojis.length ? b.reactEmojis : DEFAULT_POOL
   };
 };
@@ -81,7 +74,6 @@ const flag = (v) => (v ? 'ON ✅' : 'OFF ❌');
 const emojiLabel = (e) => e || '🎲 random';
 const firstArg = ({ args, text }) => (args && args.length ? args[0] : String(text || '').trim().split(/\s+/)[0]);
 
-// Calls a lib helper if it exists. If it does not, remember its name so we can tell the owner.
 function makeCaller(notes) {
   return async (name, ...a) => {
     if (typeof lib[name] !== 'function') { notes.push(name); return undefined; }
@@ -90,14 +82,13 @@ function makeCaller(notes) {
 }
 const notesText = (notes) =>
   notes.length
-    ? `\n\n⚠️ Setting saved, but *lib/automation.js is outdated* (missing: ${[...new Set(notes)].join(', ')}). Replace it with the new version and restart the bot.`
+    ? `\n\n⚠️ Setting saved, but *lib/automation.js is outdated* (missing: ${[...new Set(notes)].join(', ')}). Replace it and restart.`
     : '';
 const forcedText = (keys, mode) =>
   !mode && keys.some((k) => forcedKeys().includes(k))
     ? '\n\n📌 Note: this feature is set to *always on* in lib/automation.js (FORCE_ALWAYS_ON = true), so it stays active.'
     : '';
 
-/* ── one command per toggle ── */
 const builder = (key, { label, aliases }) => ({
   command: key,
   aliases,
@@ -120,7 +111,7 @@ const builder = (key, { label, aliases }) => ({
       if (key === 'autobio') await call(mode ? 'startAutoBio' : 'stopAutoBio', sock);
       if (key === 'alwaysonline') {
         if (mode) await call('startAlwaysOnline', sock);
-        else await call('stopAlwaysOnline', sock, true); // also flips presence to offline
+        else await call('stopAlwaysOnline', sock, true);
       }
 
       reply(`${label} is now *${mode ? 'ENABLED ✅' : 'DISABLED ❌'}*${forcedText([key], mode)}${notesText(notes)}`);
@@ -134,7 +125,7 @@ const builder = (key, { label, aliases }) => ({
 module.exports = [
   ...Object.entries(TOGGLES).map(([k, v]) => builder(k, v)),
 
-  /* .autostatus: AutoView + Status Reaction together */
+  /* .autostatus */
   {
     command: 'autostatus',
     aliases: ['statusauto', 'autostatusall'],
@@ -171,6 +162,7 @@ Random emoji: .statusemoji random`
     }
   },
 
+  /* .statusemoji */
   {
     command: 'statusemoji',
     description: 'Set status reaction emoji (or "random")',
@@ -190,7 +182,7 @@ Random emoji: .statusemoji random`
           return reply('✅ Status reactions now use a *random emoji* each time.');
         } catch (e) { return reply(`❌ Could not save: ${e.message}`); }
       }
-      const [emoji] = splitEmojis(t); // WhatsApp reactions take a single emoji
+      const [emoji] = splitEmojis(t);
       if (!emoji) return reply('❌ Send a valid emoji, e.g. *.statusemoji 🔥*');
       try {
         await setBot({ statusEmoji: emoji });
@@ -199,6 +191,7 @@ Random emoji: .statusemoji random`
     }
   },
 
+  /* .reactemojis */
   {
     command: 'reactemojis',
     description: 'Set autoreact emoji pool',
@@ -212,7 +205,7 @@ Random emoji: .statusemoji random`
         return reply(`🎨 Current pool: *${b.reactEmojis.join(' ')}*\nUsage: .reactemojis ❤️ 🔥 💯`);
       }
       const emojis = splitEmojis(text).slice(0, MAX_POOL);
-      if (emojis.length < 2) return reply('❌ Send at least two emojis for variety, e.g. *.reactemojis ❤️ 🔥 💯*');
+      if (emojis.length < 2) return reply('❌ Send at least two emojis, e.g. *.reactemojis ❤️ 🔥 💯*');
       try {
         await setBot({ reactEmojis: emojis });
         reply(`✅ React emoji pool set to: ${emojis.join(' ')}`);
@@ -220,6 +213,7 @@ Random emoji: .statusemoji random`
     }
   },
 
+  /* .restartbio */
   {
     command: 'restartbio',
     description: 'Restart AutoBio cycle',
@@ -229,7 +223,7 @@ Random emoji: .statusemoji random`
       const { sock, reply } = ctx;
       if (!isOwnerCtx(ctx)) return reply('❌ Owner only.');
       if (typeof lib.startAutoBio !== 'function') {
-        return reply('⚠️ lib/automation.js is outdated (missing startAutoBio). Replace it and restart the bot.');
+        return reply('⚠️ lib/automation.js is outdated (missing startAutoBio). Replace it and restart.');
       }
       try {
         const started = await lib.startAutoBio(sock);
@@ -238,6 +232,67 @@ Random emoji: .statusemoji random`
     }
   },
 
+  /* .savestatus — manual + toggle */
+  {
+    command: 'savestatus',
+    aliases: ['ss', 'savestat'],
+    description: 'Save a status (reply to it) or toggle auto-save',
+    category: 'automation',
+    owner: true,
+    async run(ctx) {
+      const { sock, msg, reply, args, text, config } = ctx;
+      if (!isOwnerCtx(ctx)) return reply('❌ Owner only.');
+
+      const mode = parseMode(firstArg(ctx));
+      if (mode !== null) {
+        try {
+          await setBot({ autosavestatus: mode });
+          return reply(`💾 *Auto-Save Status* is now *${mode ? 'ENABLED ✅' : 'DISABLED ❌'}*`);
+        } catch (e) { return reply(`❌ Could not save: ${e.message}`); }
+      }
+
+      // Manual save — reply to a status
+      const content = require('@whiskeysockets/baileys').normalizeMessageContent(msg.message) || {};
+      const ctxInfo = Object.values(content).find((v) => v?.contextInfo)?.contextInfo;
+      const quoted = ctxInfo?.quotedMessage;
+      if (!quoted) {
+        const b = await getSafe();
+        return reply(
+`💾 *SAVE STATUS*
+━━━━━━━━━━━━━━━
+Current: *${b.autosavestatus ? 'AUTO ✅' : 'MANUAL ❌'}*
+
+*Usage:*
+• Reply to a status with \`.savestatus\` — save it now
+• \`.savestatus on\` — auto-save all statuses
+• \`.savestatus off\` — manual only`
+        );
+      }
+
+      if (typeof lib.saveStatus !== 'function') {
+        return reply('⚠️ lib/automation.js is outdated (missing saveStatus). Replace it and restart.');
+      }
+
+      try {
+        const statusKey = {
+          remoteJid: 'status@broadcast',
+          id: ctxInfo.stanzaId,
+          participant: ctxInfo.participant,
+          message: quoted
+        };
+        const ownerJid = digits(config.owner?.[0] || '') + '@s.whatsapp.net';
+        const result = await lib.saveStatus(sock, statusKey, ownerJid, require('../lib/logger'));
+
+        if (result.success) {
+          reply(`✅ *Status saved* (${result.type.replace('Message', '')})\n\nCheck your DM!`);
+        } else {
+          reply(`❌ Could not save: ${result.reason}`);
+        }
+      } catch (e) { reply(`❌ Failed: ${e.message}`); }
+    }
+  },
+
+  /* .automation — view all */
   {
     command: 'automation',
     aliases: ['autos'],
@@ -245,7 +300,9 @@ Random emoji: .statusemoji random`
     category: 'automation',
     async run(ctx) {
       const { reply, sock } = ctx;
-      if (sock && typeof lib.attachAutomation === 'function') { try { lib.attachAutomation(sock); } catch {} }
+      if (sock && typeof lib.attachAutomation === 'function') {
+        try { lib.attachAutomation(sock); } catch (e) { console.error('[automation] attach:', e.message); }
+      }
 
       const b = await getSafe();
       const missing = missingLib();
@@ -269,6 +326,7 @@ Random emoji: .statusemoji random`
 🎵 AutoBio        : *${flag(b.autobio)}*
 🛡️ AutoBlock      : *${flag(b.autoblock)}*
 😀 StatusReact    : *${flag(b.statusreact)}*
+💾 AutoSaveStatus : *${flag(b.autosavestatus)}*
 😀 StatusEmoji    : *${emojiLabel(b.statusEmoji)}*
 🎨 React pool     : *${b.reactEmojis.join(' ')}*
 📡 Status listener: *${listener}*
