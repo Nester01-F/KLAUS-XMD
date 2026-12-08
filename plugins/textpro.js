@@ -1,8 +1,9 @@
 const axios = require('axios');
 
 const API = 'https://apix.wolvarex.com';
-const KEY = process.env.WOLVAREX_KEY; // set this in your env, never hardcode it
-const api = (path) => `${API}${path}${path.includes('?') ? '&' : '?'}key=${encodeURIComponent(KEY || 'wxa_f_2fca8d14eb')}`;
+const FALLBACK_KEY = 'wxa_f_2fca8d14eb';
+const KEY = process.env.WOLVAREX_KEY || FALLBACK_KEY;
+const api = (path) => `${API}${path}${path.includes('?') ? '&' : '?'}key=${encodeURIComponent(KEY)}`;
 
 const EFFECTS = [
   'alien-glow','neon-blue','neon-pink','neon-purple','neon-red','neon-gold',
@@ -29,7 +30,6 @@ const EFFECTS = [
 const PAGE_SIZE = 30;
 const MAX_TEXT = 100;
 
-/* ── turn an HTTP status into a message a human can act on ── */
 function explain(status, body) {
   const detail = body?.error || body?.message || '';
   const base =
@@ -41,26 +41,23 @@ function explain(status, body) {
   return `${base} [HTTP ${status}]${detail ? `: ${detail}` : ''}`;
 }
 
-/* ── call the API and always return an image Buffer ── */
 async function generate(effect, text) {
-  if (!KEY) throw new Error('WOLVAREX_KEY is not set in the bot environment');
-
   const res = await axios.get(
     api(`/api/textpro/generate?effect=${encodeURIComponent(effect)}&text=${encodeURIComponent(text)}`),
     { timeout: 30000, responseType: 'arraybuffer', validateStatus: () => true }
   );
 
   const type = String(res.headers['content-type'] || '');
-  if (res.status < 300 && type.startsWith('image/')) return Buffer.from(res.data); // API returned the image itself
+  if (res.status < 300 && type.startsWith('image/')) return Buffer.from(res.data);
 
   let body = {};
-  try { body = JSON.parse(Buffer.from(res.data).toString('utf8')); } catch { /* not JSON */ }
+  try { body = JSON.parse(Buffer.from(res.data).toString('utf8')); } catch {}
 
   if (res.status >= 400) throw new Error(explain(res.status, body));
 
   let url = body?.imageUrl || body?.result?.url || body?.result?.imageUrl || body?.url;
   if (!url) throw new Error(body?.error || body?.message || 'API returned no image');
-  if (url.startsWith('/')) url = API + url; // relative path
+  if (url.startsWith('/')) url = API + url;
 
   const img = await axios.get(url, { responseType: 'arraybuffer', timeout: 30000 });
   return Buffer.from(img.data);
@@ -89,10 +86,10 @@ async function showList(sock, from, msg, page = 1) {
   const slice = EFFECTS.slice(start, start + PAGE_SIZE);
 
   let txt = `🎨 *TEXTPRO EFFECTS* (${EFFECTS.length} total)\n`;
-  txt += `━━━━━━━━━━━━━━━━━━\n`;
+  txt += `━━━━━━━━━━━━━━━\n`;
   txt += `📄 Page *${page}/${totalPages}*\n\n`;
   slice.forEach((e, i) => { txt += `*${start + i + 1}.* ${e}\n`; });
-  txt += `\n━━━━━━━━━━━━━━━━━━\n`;
+  txt += `\n━━━━━━━━━━━━━━━\n`;
   txt += `💡 Usage: \`.textpro <effect> <text>\`\n`;
   txt += `⚡ Shortcuts: \`.neonblue\`, \`.firetext\`, \`.matrix\` etc.\n`;
   txt += `\n> _Powered by Wolvarex API_`;
@@ -133,7 +130,6 @@ module.exports = [
       const first = String(args[0] || '').toLowerCase();
       const text = args.slice(1).join(' ').trim();
 
-      // no args, "list", "help" or a plain page number (digits only) -> show the list
       if (!first || first === 'list' || first === 'help') return showList(sock, from, msg, 1);
       if (/^\d+$/.test(first) && !text) return showList(sock, from, msg, parseInt(first, 10));
 
