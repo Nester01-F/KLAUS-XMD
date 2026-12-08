@@ -1,6 +1,5 @@
 /**
  * KLAUS XMD — Christmas Session Server
- * Deploy to Render/Railway: node pair.js
  */
 
 const express = require('express');
@@ -26,24 +25,29 @@ const PORT = process.env.PAIR_PORT || process.env.PORT || 4000;
 app.use(express.json());
 
 const PROFILE_IMG = 'https://files.catbox.moe/vq3lrp.jpg';
-const MENU_IMG = 'https://files.catbox.moe/lusgnl.jpg';
 const BOT_NAME = 'KLAUS XMD';
 const REPO_URL = 'https://github.com/Nester01-F/KLAUS-XMD';
+const OWNER_NAME = 'Warrior Felix';
 const MAX_RECONNECTS = 10;
 const QR_REFRESH_SECONDS = 45;
+const SESSION_TIMEOUT_MS = 10 * 60 * 1000;
 
 const sessions = new Map();
+const stats = {
+  totalSessions: 0,
+  totalSuccess: 0,
+  totalFailed: 0,
+  startedAt: Date.now()
+};
 
-function makeId() {
-  return Math.random().toString(36).slice(2, 10);
-}
-
+const makeId = () => Math.random().toString(36).slice(2, 10);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/* ================= Finalize ================= */
+/* ═══════════════ FINALIZE ═══════════════ */
 async function finalize(entry) {
   if (entry.exporting || entry.sessionId || entry.closed) return;
   entry.exporting = true;
+
   try {
     const credsRaw = fs.readFileSync(path.join(entry.dir, 'creds.json'), 'utf8');
     JSON.parse(credsRaw);
@@ -51,6 +55,7 @@ async function finalize(entry) {
 
     entry.sessionId = b64;
     entry.status = 'ready';
+    stats.totalSuccess++;
 
     try {
       const sock = entry.sock;
@@ -62,11 +67,11 @@ async function finalize(entry) {
           document: Buffer.from(b64, 'utf8'),
           mimetype: 'text/plain',
           fileName: 'session-id.txt',
-          caption: 'SESSION_ID (open the file and copy its contents)'
+          caption: 'SESSION_ID'
         });
       }
       await sock.sendMessage(me, {
-        text: `*${BOT_NAME} SESSION READY*\nPaste the message above into your bot host as SESSION_ID. Never share it with anyone.`
+        text: `*${BOT_NAME} SESSION READY*\nPaste the message above into your bot host as SESSION_ID.`
       });
       entry.dmSent = true;
       await sleep(1500);
@@ -84,7 +89,7 @@ async function finalize(entry) {
   }
 }
 
-/* ================= Socket factory ================= */
+/* ═══════════════ SOCKET FACTORY ═══════════════ */
 async function createSocket(entry) {
   const { state, saveCreds } = await useMultiFileAuthState(entry.dir);
 
@@ -92,7 +97,7 @@ async function createSocket(entry) {
   try {
     ({ version } = await fetchLatestBaileysVersion());
   } catch (e) {
-    console.error('Version fetch failed, using Baileys default:', e.message);
+    console.error('Version fetch failed:', e.message);
   }
 
   const sock = makeWASocket({
@@ -138,29 +143,30 @@ async function createSocket(entry) {
 
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
-      console.log(`[${entry.id}] closed: ${code} ${lastDisconnect?.error?.message || ''}`);
 
       if (entry.sessionId) return;
 
       if (code === DisconnectReason.loggedOut) {
         entry.status = 'failed';
         entry.error = 'Logged out by WhatsApp. Please try again.';
+        stats.totalFailed++;
         return;
       }
 
       entry.reconnects = (entry.reconnects || 0) + 1;
       if (entry.reconnects > MAX_RECONNECTS) {
         entry.status = 'failed';
-        entry.error = 'Could not connect to WhatsApp. Please try again.';
+        entry.error = 'Could not connect. Please try again.';
+        stats.totalFailed++;
         return;
       }
       const delay = code === DisconnectReason.restartRequired ? 1000 : 2500;
       setTimeout(() => {
         if (entry.closed) return;
         createSocket(entry).catch(e => {
-          console.error('Reconnect failed:', e.message);
           entry.status = 'failed';
           entry.error = e.message;
+          stats.totalFailed++;
         });
       }, delay);
     }
@@ -176,13 +182,13 @@ function destroyEntry(id, entry) {
   sessions.delete(id);
 }
 
-/* ================= API: CREATE SESSION ================= */
+/* ═══════════════ API ═══════════════ */
 app.post('/api/pair', async (req, res) => {
   const method = req.body?.method === 'qr' ? 'qr' : 'pair';
   const phone = String(req.body?.phone || '').replace(/\D/g, '');
 
-  if (method === 'pair' && !/^\d{8,15}$/.test(phone)) {
-    return res.status(400).json({ error: 'Invalid phone. Digits only, no +.' });
+  if (method === 'pair' && (phone.length < 8 || phone.length > 15)) {
+    return res.status(400).json({ error: 'Invalid phone. 8-15 digits only.' });
   }
 
   const id = makeId();
@@ -203,14 +209,14 @@ app.post('/api/pair', async (req, res) => {
     createdAt: Date.now()
   };
   sessions.set(id, entry);
+  stats.totalSessions++;
 
   try {
     const sock = await createSocket(entry);
 
     if (method === 'pair') {
       await sleep(3000);
-      const code = await sock.requestPairingCode(phone);
-      entry.code = code;
+      entry.code = await sock.requestPairingCode(phone);
       entry.status = 'awaiting_code';
     } else {
       for (let i = 0; i < 16; i++) {
@@ -232,10 +238,11 @@ app.post('/api/pair', async (req, res) => {
   }
 });
 
-/* ================= API: STATUS ================= */
 app.get('/api/status/:id', (req, res) => {
   const entry = sessions.get(req.params.id);
   if (!entry) return res.status(404).json({ error: 'Session not found' });
+
+  const age = Math.floor((Date.now() - entry.createdAt) / 1000);
 
   res.json({
     status: entry.status,
@@ -243,18 +250,19 @@ app.get('/api/status/:id', (req, res) => {
     dmSent: !!entry.dmSent,
     code: entry.code,
     qr: entry.qr,
-    qrAge: entry.qrGeneratedAt ? Math.floor((Date.now() - entry.qrGeneratedAt) / 1000) : 0,
-    qrRefreshIn: entry.qrGeneratedAt ? Math.max(0, QR_REFRESH_SECONDS - Math.floor((Date.now() - entry.qrGeneratedAt) / 1000)) : QR_REFRESH_SECONDS,
-    sessionId: entry.sessionId
+    qrRefreshIn: entry.qrGeneratedAt
+      ? Math.max(0, QR_REFRESH_SECONDS - Math.floor((Date.now() - entry.qrGeneratedAt) / 1000))
+      : QR_REFRESH_SECONDS,
+    sessionId: entry.sessionId,
+    age,
+    ageRemaining: Math.max(0, Math.floor(SESSION_TIMEOUT_MS / 1000) - age)
   });
 });
 
-/* ================= API: refresh QR ================= */
 app.post('/api/refresh-qr/:id', async (req, res) => {
   const entry = sessions.get(req.params.id);
   if (!entry) return res.status(404).json({ error: 'Session not found' });
-  if (entry.method !== 'qr') return res.status(400).json({ error: 'Not a QR session' });
-  if (entry.status === 'ready' || entry.closed) return res.status(400).json({ error: 'Session finished' });
+  if (entry.method !== 'qr' || entry.closed) return res.status(400).json({ error: 'Cannot refresh' });
 
   try {
     entry.qr = null;
@@ -273,20 +281,26 @@ app.post('/api/refresh-qr/:id', async (req, res) => {
   }
 });
 
-/* ================= API: download project as ZIP ================= */
+app.get('/api/stats', (req, res) => {
+  res.json({
+    activeSessions: sessions.size,
+    totalSessions: stats.totalSessions,
+    totalSuccess: stats.totalSuccess,
+    totalFailed: stats.totalFailed,
+    uptime: Math.floor((Date.now() - stats.startedAt) / 1000)
+  });
+});
+
 app.get('/api/download-project', (req, res) => {
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', 'attachment; filename="KLAUS-XMD.zip"');
 
   const archive = archiver('zip', { zlib: { level: 9 } });
-  archive.on('error', err => {
-    console.error('ZIP error:', err);
-    res.status(500).end();
-  });
+  archive.on('error', err => { res.status(500).end(); });
   archive.pipe(res);
 
   const root = path.join(__dirname);
-  const exclude = /(^|\/)(node_modules|session|data|\.git|logs|backup_original|bin|tmp)($|\/)/;
+  const exclude = /(^|\/)(node_modules|session|data|\.git|logs|backup_original|bin|tmp|assets)($|\/)/;
 
   function addDir(dir, prefix = '') {
     try {
@@ -302,443 +316,1025 @@ app.get('/api/download-project', (req, res) => {
           archive.file(full, { name: rel });
         }
       }
-    } catch (e) {
-      console.error(`Read ${dir} failed:`, e.message);
-    }
+    } catch (e) {}
   }
 
   addDir(root, '');
-
-  const readme = `# KLAUS XMD — Hosting Guide
-
-## Repository
-${REPO_URL}
-
-## Method 1: Render (Free)
-1. https://render.com
-2. Sign up with GitHub
-3. New + → Web Service
-4. Connect repo
-5. Build: npm install
-6. Start: node index.js
-7. Add env vars: OWNER_NUMBER, PREFIX, SESSION_ID
-
-## Method 2: Railway
-1. https://railway.app
-2. New Project → Deploy from GitHub
-3. Add env vars
-
-## Method 3: KataBump
-1. https://katabump.com
-2. Create Node.js server
-3. Upload files or git clone
-4. Start
-
-## After Deploy
-Send .menu in WhatsApp to test.
-`;
-
-  archive.append(readme, { name: 'HOSTING-GUIDE.md' });
+  archive.append(`# KLAUS XMD\n\nRepo: ${REPO_URL}\n`, { name: 'README-HOSTING.md' });
   archive.finalize();
 });
 
-/* ================= Web UI ================= */
-app.get('/', (req, res) => {
-  res.send(`<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>${BOT_NAME} — Christmas Session</title>
-<link rel="icon" href="${PROFILE_IMG}"/>
-<style>
+/* ═══════════════ SHARED CSS ═══════════════ */
+const SHARED_CSS = `
   *{box-sizing:border-box;margin:0;padding:0}
-  html{height:100%}
+  html,body{min-height:100%;width:100%}
   body{
-    font-family:'Segoe UI',system-ui,sans-serif;
-    background:#071410;
-    background-image:
-      radial-gradient(ellipse at 20% 0%, rgba(212,168,67,.12), transparent 50%),
-      radial-gradient(ellipse at 80% 100%, rgba(46,139,87,.15), transparent 50%),
-      radial-gradient(ellipse at 50% 50%, rgba(20,40,30,.5), transparent 70%);
-    color:#f0e9d8;
+    font-family:'Inter','Segoe UI',system-ui,sans-serif;
+    background:#0a0e0c;
+    color:#e8ede9;
     min-height:100vh;
-    padding:20px;
+    padding:0;
     display:flex;flex-direction:column;align-items:center;
     overflow-x:hidden;
     position:relative;
+    -webkit-font-smoothing:antialiased;
   }
 
-  /* ═══ SNOW — 3 visible layers ═══ */
-  .snow-container{
-    position:fixed;
-    top:0;left:0;
+  /* Snow canvas */
+  #snowContainer{
+    position:fixed;top:0;left:0;
     width:100vw;height:100vh;
-    pointer-events:none;
-    z-index:1;
+    pointer-events:none;z-index:1;
     overflow:hidden;
   }
   .snowflake{
     position:absolute;
-    top:-10px;
-    color:#fff;
-    font-size:1.5em;
+    top:-30px;
+    color:rgba(255,255,255,.85);
     font-family:Arial,sans-serif;
-    text-shadow:0 0 5px rgba(255,255,255,.8);
-    animation:fall linear infinite;
-    opacity:.7;
+    animation-name:fall;
+    animation-timing-function:linear;
+    animation-iteration-count:infinite;
+    user-select:none;
   }
   @keyframes fall{
-    from{transform:translateY(0) rotate(0deg)}
-    to{transform:translateY(105vh) rotate(360deg)}
+    0%{transform:translateY(-30px) translateX(0) rotate(0deg);opacity:0}
+    10%{opacity:1}
+    90%{opacity:1}
+    100%{transform:translateY(105vh) translateX(30px) rotate(360deg);opacity:0}
   }
 
-  /* ═══ CHRISTMAS TREES — visible ASCII ═══ */
+  /* Trees */
   .tree{
-    position:fixed;
-    bottom:0;
-    z-index:2;
+    position:fixed;bottom:0;z-index:2;
     pointer-events:none;
-    font-family:'Courier New',Consolas,monospace;
-    font-size:13px;
-    line-height:1.1;
-    color:#5dcc8a;
-    text-align:center;
+    font-family:'Courier New',monospace;
     user-select:none;
-    text-shadow:0 0 8px rgba(93,204,138,.4);
+    display:flex;flex-direction:column;align-items:center;
+    padding-bottom:10px;
   }
-  .tree.left{left:15px}
-  .tree.right{right:15px}
+  .tree.left{left:20px}
+  .tree.right{right:20px}
   .tree-star{
-    color:#ffcc33;
+    color:#e8c66a;
     font-size:24px;
     line-height:1;
-    text-shadow:0 0 10px #ffcc33,0 0 20px #ffcc33,0 0 30px #ffcc33;
     animation:starPulse 2s ease-in-out infinite alternate;
-    display:block;
-    margin-bottom:4px;
+    margin-bottom:2px;
   }
   @keyframes starPulse{
-    from{opacity:.7;transform:scale(.9)}
-    to{opacity:1;transform:scale(1.15)}
+    from{opacity:.5;transform:scale(.9)}
+    to{opacity:1;transform:scale(1.1)}
   }
-  .tree-art{
-    display:block;
-    color:#5dcc8a;
+  .tree-rows{
+    font-size:13px;
+    line-height:1.2;
+    color:#4a8a5e;
     white-space:pre;
-    font-family:'Courier New',Consolas,monospace;
-    line-height:1.1;
-    letter-spacing:0;
+    display:block;
+    text-align:center;
   }
   .tree-lights{
     display:flex;
     justify-content:center;
     gap:6px;
-    margin:4px 0;
+    margin:2px 0;
   }
   .light{
-    width:8px;
-    height:8px;
-    border-radius:50%;
+    width:8px;height:8px;border-radius:50%;
     display:inline-block;
-    animation:twinkle 1.5s ease-in-out infinite;
+    animation:twinkle 1.6s ease-in-out infinite;
   }
-  .light.r{background:#ff3b3b;box-shadow:0 0 8px #ff3b3b,0 0 14px #ff3b3b}
-  .light.y{background:#ffcc33;box-shadow:0 0 8px #ffcc33,0 0 14px #ffcc33}
-  .light.b{background:#4db8ff;box-shadow:0 0 8px #4db8ff,0 0 14px #4db8ff}
-  .light.g{background:#5dcc8a;box-shadow:0 0 8px #5dcc8a,0 0 14px #5dcc8a}
+  .light.r{background:#d94444}
+  .light.y{background:#e8c66a}
+  .light.b{background:#5aa8e8}
+  .light.g{background:#4a8a5e}
   .light:nth-child(2){animation-delay:.3s}
   .light:nth-child(3){animation-delay:.6s}
   .light:nth-child(4){animation-delay:.9s}
   .light:nth-child(5){animation-delay:1.2s}
   @keyframes twinkle{
-    0%,100%{opacity:.4;transform:scale(.7)}
+    0%,100%{opacity:.3;transform:scale(.8)}
     50%{opacity:1;transform:scale(1.2)}
   }
 
-  /* Main content */
-  .wrap{
-    position:relative;
-    z-index:10;
-    width:100%;
-    max-width:560px;
-    margin:0 auto;
-  }
+  /* Layout */
+  .wrap{position:relative;z-index:10;width:100%;max-width:880px;margin:0 auto;padding:32px 20px 60px}
 
-  .profile{
-    width:110px;height:110px;margin:0 auto 20px;
-    border-radius:50%;overflow:hidden;
-    border:4px solid #d4a843;
-    box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 50px rgba(212,168,67,.4);
-    animation:profileGlow 3s ease-in-out infinite alternate;
-    background:#0a1410;
+  /* TOP BAR */
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:16px 0 32px;
+    border-bottom:1px solid rgba(232,237,233,.08);
+    margin-bottom:40px;
   }
-  @keyframes profileGlow{
-    from{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 30px rgba(212,168,67,.3)}
-    to{box-shadow:0 0 0 4px rgba(10,20,16,.8), 0 0 60px rgba(212,168,67,.6)}
-  }
-  .profile img{display:block;width:100%;height:100%;object-fit:cover}
+  .logo-group{display:flex;align-items:center;gap:12px}
+  .logo-img{width:44px;height:44px;border-radius:50%;border:1px solid rgba(232,198,106,.4);object-fit:cover}
+  .logo-text{font-size:18px;font-weight:800;letter-spacing:4px;color:#e8ede9}
+  .logo-text span{color:#e8c66a}
+  .nav-links{display:flex;gap:24px;font-size:13px;font-weight:600}
+  .nav-links a{color:#9aa8a0;text-decoration:none;letter-spacing:1px;transition:color .2s}
+  .nav-links a:hover{color:#e8c66a}
 
-  .card{
-    background:linear-gradient(180deg, rgba(20,32,26,.96), rgba(12,22,18,.96));
-    border:1px solid rgba(212,168,67,.35);
-    border-radius:12px;
-    padding:32px 26px;
-    box-shadow:0 20px 60px rgba(0,0,0,.6);
-    backdrop-filter:blur(10px);
+  /* HERO */
+  .hero{text-align:center;padding:40px 0 60px}
+  .hero-tag{
+    display:inline-block;
+    font-size:11px;
+    letter-spacing:4px;
+    color:#e8c66a;
+    font-weight:800;
+    text-transform:uppercase;
+    margin-bottom:20px;
+    padding:6px 14px;
+    border:1px solid rgba(232,198,106,.3);
+    border-radius:20px;
   }
-
-  h1{
-    font-size:28px;letter-spacing:8px;text-align:center;margin-bottom:4px;
+  .hero h1{
+    font-size:64px;
     font-weight:900;
-    background:linear-gradient(180deg,#fff 0%,#d4a843 50%,#fff 100%);
+    letter-spacing:-2px;
+    line-height:1;
+    color:#e8ede9;
+    margin-bottom:20px;
+  }
+  .hero h1 span{
+    background:linear-gradient(180deg,#f5e5b0,#e8c66a 50%,#b89442);
     -webkit-background-clip:text;background-clip:text;
     -webkit-text-fill-color:transparent;
   }
-  .sub{
-    text-align:center;color:#8fa99a;letter-spacing:6px;font-size:11px;
-    margin-bottom:28px;font-weight:700;
+  .hero-sub{
+    font-size:18px;
+    color:#9aa8a0;
+    max-width:520px;
+    margin:0 auto 36px;
+    line-height:1.7;
   }
-
-  .tabs{
-    display:flex;gap:8px;margin-bottom:24px;
-    background:rgba(0,0,0,.4);padding:6px;border-radius:8px;
-    border:1px solid rgba(212,168,67,.15);
-  }
-  .tab{
-    flex:1;padding:12px;text-align:center;border-radius:5px;
-    cursor:pointer;color:#7e8f86;font-size:13px;font-weight:700;
-    letter-spacing:1.5px;transition:all .25s;border:none;background:none;
+  .hero-cta{
+    display:inline-flex;align-items:center;gap:10px;
+    padding:18px 40px;
+    background:#e8c66a;
+    color:#0a0e0c;
+    font-weight:800;
+    font-size:14px;
+    letter-spacing:2px;
     text-transform:uppercase;
-  }
-  .tab.active{
-    background:linear-gradient(135deg,#d4a843,#a88428);
-    color:#0a1410;
-  }
-  .tab:hover:not(.active){color:#d4a843}
-
-  label{
-    display:block;color:#8fa99a;font-size:12px;margin:14px 0 8px;
-    letter-spacing:1.5px;text-transform:uppercase;font-weight:600;
-  }
-  input{
-    width:100%;padding:14px 16px;border-radius:6px;
-    border:1px solid rgba(212,168,67,.25);
-    background:rgba(0,0,0,.4);color:#f0e9d8;
-    font-size:15px;outline:none;
-    font-family:'Courier New',monospace;
-  }
-  input:focus{
-    border-color:#d4a843;
-    box-shadow:0 0 0 3px rgba(212,168,67,.15);
-  }
-
-  button.primary{
-    width:100%;padding:15px;border:none;border-radius:6px;cursor:pointer;
-    background:linear-gradient(135deg,#d4a843,#a88428);
-    color:#0a1410;font-weight:900;font-size:14px;
-    letter-spacing:2px;margin-top:20px;text-transform:uppercase;
+    text-decoration:none;
+    border-radius:6px;
     transition:all .2s;
   }
-  button.primary:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 8px 24px rgba(212,168,67,.5)}
-  button.primary:disabled{opacity:.4;cursor:not-allowed}
+  .hero-cta:hover{background:#f5e5b0;transform:translateY(-2px);box-shadow:0 8px 30px rgba(232,198,106,.3)}
 
-  button.secondary{
-    width:100%;padding:13px;border:1px solid rgba(212,168,67,.35);border-radius:6px;cursor:pointer;
-    background:transparent;color:#d4a843;font-weight:700;font-size:13px;
-    letter-spacing:2px;margin-top:12px;text-transform:uppercase;
+  /* STATS ROW */
+  .stats-row{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    gap:1px;
+    background:rgba(232,237,233,.08);
+    border-radius:8px;
+    overflow:hidden;
+    margin-bottom:60px;
   }
-  button.secondary:hover{background:rgba(212,168,67,.1)}
+  .stat-card{
+    background:#0a0e0c;
+    padding:28px 20px;
+    text-align:center;
+  }
+  .stat-num{font-size:32px;font-weight:900;color:#e8c66a;line-height:1;letter-spacing:-1px}
+  .stat-label{font-size:10px;color:#6b7a72;letter-spacing:2px;text-transform:uppercase;margin-top:8px;font-weight:700}
 
-  .code{
-    font-family:'Courier New',monospace;font-size:34px;letter-spacing:12px;
-    text-align:center;color:#d4a843;background:rgba(0,0,0,.5);
-    border:2px dashed rgba(212,168,67,.5);padding:26px;border-radius:8px;margin:22px 0;
+  /* SECTION */
+  .section{margin-bottom:70px}
+  .section-title{
+    font-size:11px;
+    letter-spacing:5px;
+    color:#e8c66a;
     font-weight:800;
+    text-transform:uppercase;
+    margin-bottom:8px;
+  }
+  .section-heading{
+    font-size:36px;
+    font-weight:900;
+    letter-spacing:-1px;
+    color:#e8ede9;
+    margin-bottom:28px;
+    line-height:1.1;
+  }
+  .section-heading span{color:#e8c66a}
+
+  /* FEATURES */
+  .features{
+    display:grid;
+    grid-template-columns:repeat(2,1fr);
+    gap:1px;
+    background:rgba(232,237,233,.08);
+    border-radius:8px;
+    overflow:hidden;
+  }
+  .feature{
+    background:#0a0e0c;
+    padding:32px 28px;
+    transition:background .2s;
+  }
+  .feature:hover{background:#0e1410}
+  .feature-num{
+    font-size:11px;
+    color:#6b7a72;
+    letter-spacing:2px;
+    font-weight:800;
+    margin-bottom:14px;
+  }
+  .feature-title{
+    font-size:18px;
+    font-weight:800;
+    color:#e8ede9;
+    margin-bottom:8px;
+    letter-spacing:.5px;
+  }
+  .feature-desc{
+    font-size:13px;
+    color:#9aa8a0;
+    line-height:1.7;
   }
 
-  .step{
-    background:rgba(212,168,67,.05);
-    padding:16px 18px;border-radius:8px;
-    color:#c8d4cc;font-size:13px;line-height:1.9;
-    border-left:3px solid #d4a843;
+  /* STEPS */
+  .steps{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:24px;
+    position:relative;
   }
-  .step b{color:#d4a843}
-  .step .num{
-    display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;
-    background:#d4a843;color:#0a1410;border-radius:50%;
-    font-weight:900;font-size:11px;margin-right:10px;
+  .step-card{
+    padding:32px 24px;
+    background:#0e1410;
+    border:1px solid rgba(232,237,233,.08);
+    border-radius:8px;
+    position:relative;
   }
-
-  .qr-container{
-    margin:20px auto;width:max-content;
-    background:#fff;padding:14px;border-radius:8px;
+  .step-num-big{
+    font-size:48px;
+    font-weight:900;
+    color:#e8c66a;
+    line-height:1;
+    margin-bottom:16px;
+    letter-spacing:-2px;
   }
-  .qr-container img{display:block;width:280px;height:280px}
-  .qr-empty{
-    width:280px;height:280px;display:flex;align-items:center;
-    justify-content:center;color:#d4a843;font-size:13px;
-    background:#fff;font-weight:800;letter-spacing:2px;
+  .step-title{
+    font-size:16px;
+    font-weight:800;
+    color:#e8ede9;
+    margin-bottom:8px;
   }
-  .qr-timer{
-    text-align:center;margin-top:12px;color:#8fa99a;font-size:12px;
-  }
-  .qr-timer strong{color:#d4a843;font-family:'Courier New',monospace}
-
-  .session-box{
-    background:rgba(0,0,0,.5);border:1px solid rgba(212,168,67,.4);
-    border-radius:6px;padding:14px;max-height:180px;overflow-y:auto;
-    font-family:'Courier New',monospace;font-size:11px;color:#d4a843;
-    word-break:break-all;margin-top:12px;line-height:1.6;
-  }
-  .session-meta{
-    display:flex;justify-content:space-between;font-size:11px;
-    color:#8fa99a;margin-top:8px;padding:0 4px;
-  }
-  .session-meta strong{color:#d4a843}
-
-  .btn-row{display:flex;gap:8px;margin-top:12px}
-  .btn-row button{flex:1;margin-top:0}
-
-  .status{text-align:center;margin-top:18px;font-size:13px}
-  .status.loading{color:#d4a843}
-  .status.ok{color:#6ee7b7}
-  .status.err{color:#e85d5d}
-
-  .success-icon{
-    width:76px;height:76px;margin:8px auto 18px;
-    border-radius:50%;background:linear-gradient(135deg,#6ee7b7,#059669);
-    display:flex;align-items:center;justify-content:center;
-    font-size:42px;color:#0a1410;font-weight:900;
+  .step-desc{
+    font-size:13px;
+    color:#9aa8a0;
+    line-height:1.7;
   }
 
-  .progress{display:flex;justify-content:center;gap:12px;margin-bottom:26px}
+  /* DEPLOY GRID */
+  .deploy-grid{
+    display:grid;
+    grid-template-columns:repeat(2,1fr);
+    gap:1px;
+    background:rgba(232,237,233,.08);
+    border-radius:8px;
+    overflow:hidden;
+  }
+  .deploy-card{
+    background:#0a0e0c;
+    padding:28px 24px;
+    text-decoration:none;
+    color:#e8ede9;
+    transition:background .2s;
+    display:block;
+  }
+  .deploy-card:hover{background:#0e1410}
+  .deploy-card-title{
+    font-size:16px;
+    font-weight:800;
+    color:#e8ede9;
+    margin-bottom:4px;
+  }
+  .deploy-card-price{
+    font-size:11px;
+    color:#e8c66a;
+    letter-spacing:2px;
+    text-transform:uppercase;
+    font-weight:800;
+    margin-bottom:8px;
+  }
+  .deploy-card-desc{
+    font-size:12px;
+    color:#9aa8a0;
+    line-height:1.6;
+  }
+  .deploy-card.full{
+    grid-column:1/-1;
+    text-align:center;
+    padding:32px;
+  }
+  .deploy-card.full .deploy-card-title{font-size:20px}
+  .deploy-card.full:hover{background:#0e1410}
+
+  /* CODE BLOCK */
+  .code-section{margin-top:32px}
+  .code-tab{
+    display:inline-block;
+    padding:8px 16px;
+    background:rgba(232,198,106,.1);
+    color:#e8c66a;
+    font-size:11px;
+    letter-spacing:2px;
+    text-transform:uppercase;
+    font-weight:800;
+    border-radius:4px;
+    margin-bottom:12px;
+  }
+  .code-block{
+    background:#060a08;
+    border:1px solid rgba(232,237,233,.08);
+    border-radius:6px;
+    padding:20px 24px;
+    font-family:'JetBrains Mono','Courier New',monospace;
+    font-size:13px;
+    color:#c8d4cc;
+    overflow-x:auto;
+    margin-bottom:16px;
+    line-height:1.8;
+  }
+  .code-block .comment{color:#4a8a5e}
+  .code-block .key{color:#e8c66a}
+
+  /* DEV CARD */
+  .dev-card{
+    display:flex;
+    align-items:center;
+    gap:32px;
+    padding:40px;
+    background:#0e1410;
+    border:1px solid rgba(232,237,233,.08);
+    border-radius:8px;
+  }
+  .dev-img{
+    width:100px;
+    height:100px;
+    border-radius:50%;
+    object-fit:cover;
+    border:2px solid rgba(232,198,106,.4);
+    flex-shrink:0;
+  }
+  .dev-info{flex:1}
+  .dev-name{font-size:24px;font-weight:900;color:#e8ede9;margin-bottom:4px;letter-spacing:.5px}
+  .dev-role{font-size:13px;color:#e8c66a;margin-bottom:12px;letter-spacing:2px;text-transform:uppercase;font-weight:800}
+  .dev-desc{font-size:13px;color:#9aa8a0;line-height:1.7}
+  .dev-links{margin-top:16px;display:flex;gap:12px;flex-wrap:wrap}
+  .dev-link{
+    font-size:12px;
+    color:#9aa8a0;
+    text-decoration:none;
+    letter-spacing:1px;
+    font-weight:700;
+    padding:8px 16px;
+    border:1px solid rgba(232,237,233,.15);
+    border-radius:4px;
+    transition:all .2s;
+  }
+  .dev-link:hover{border-color:#e8c66a;color:#e8c66a}
+
+  /* FOOTER */
+  .page-footer{
+    text-align:center;
+    padding:60px 0 20px;
+    border-top:1px solid rgba(232,237,233,.08);
+    margin-top:60px;
+    color:#6b7a72;
+    font-size:12px;
+    letter-spacing:2px;
+    font-weight:600;
+    text-transform:uppercase;
+  }
+  .page-footer span{color:#e8c66a}
+
+  /* PAIRING PAGE */
+  .pair-wrap{max-width:560px}
+  .back-link{
+    display:inline-flex;align-items:center;gap:6px;
+    color:#9aa8a0;text-decoration:none;
+    font-size:12px;letter-spacing:2px;
+    font-weight:800;text-transform:uppercase;
+    margin-bottom:32px;
+    transition:color .2s;
+  }
+  .back-link:hover{color:#e8c66a}
+
+  .stats-mini{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:1px;
+    background:rgba(232,237,233,.08);
+    border-radius:6px;
+    overflow:hidden;
+    margin-bottom:28px;
+  }
+  .stat-mini{
+    background:#0a0e0c;
+    padding:20px 12px;
+    text-align:center;
+  }
+  .stat-mini-num{font-size:24px;font-weight:900;color:#e8c66a;line-height:1}
+  .stat-mini-label{font-size:10px;color:#6b7a72;letter-spacing:2px;text-transform:uppercase;margin-top:6px;font-weight:700}
+
+  .pair-card{
+    background:#0e1410;
+    border:1px solid rgba(232,237,233,.08);
+    border-radius:8px;
+    padding:40px 32px;
+  }
+  .pair-title{
+    font-size:28px;
+    font-weight:900;
+    letter-spacing:-.5px;
+    color:#e8ede9;
+    text-align:center;
+    margin-bottom:4px;
+  }
+  .pair-sub{
+    text-align:center;
+    color:#6b7a72;
+    font-size:11px;
+    letter-spacing:4px;
+    text-transform:uppercase;
+    font-weight:800;
+    margin-bottom:32px;
+  }
+
+  .progress{
+    display:flex;
+    justify-content:center;
+    gap:8px;
+    margin-bottom:32px;
+  }
   .progress-step{
-    width:36px;height:36px;border-radius:50%;
+    width:32px;height:32px;
+    border-radius:50%;
     display:flex;align-items:center;justify-content:center;
-    font-size:13px;font-weight:900;
-    background:rgba(212,168,67,.1);color:#8fa99a;
-    border:1px solid rgba(212,168,67,.25);
+    font-size:12px;font-weight:900;
+    background:rgba(232,237,233,.05);
+    color:#6b7a72;
+    border:1px solid rgba(232,237,233,.1);
     transition:all .3s;
   }
   .progress-step.active{
-    background:linear-gradient(135deg,#d4a843,#a88428);
-    color:#0a1410;border-color:#d4a843;
+    background:#e8c66a;
+    color:#0a0e0c;
+    border-color:#e8c66a;
   }
-  .progress-step.done{background:#6ee7b7;color:#0a1410;border-color:#6ee7b7}
+  .progress-step.done{
+    background:#4a8a5e;
+    color:#fff;
+    border-color:#4a8a5e;
+  }
 
-  .hosting-section{
-    margin-top:24px;padding:20px;
-    background:rgba(0,0,0,.3);border-radius:8px;
-    border:1px solid rgba(212,168,67,.15);
+  .tabs{
+    display:flex;
+    gap:1px;
+    margin-bottom:28px;
+    background:rgba(232,237,233,.08);
+    border-radius:6px;
+    overflow:hidden;
   }
-  .hosting-title{
-    text-align:center;color:#d4a843;font-size:13px;
-    letter-spacing:3px;font-weight:800;margin-bottom:14px;
+  .tab{
+    flex:1;
+    padding:14px;
+    text-align:center;
+    cursor:pointer;
+    color:#6b7a72;
+    font-size:12px;
+    font-weight:800;
+    letter-spacing:2px;
     text-transform:uppercase;
+    border:none;
+    background:#0a0e0c;
+    transition:all .2s;
   }
-  .hosting-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .hosting-btn{
-    padding:12px 8px;border:1px solid rgba(212,168,67,.25);
-    border-radius:6px;background:rgba(0,0,0,.3);
-    color:#d4a843;font-size:11px;font-weight:700;
-    letter-spacing:1px;text-decoration:none;
-    text-align:center;transition:all .2s;
-    text-transform:uppercase;display:block;
-  }
-  .hosting-btn:hover{
-    background:rgba(212,168,67,.15);
-    border-color:#d4a843;
-  }
-  .hosting-btn.full{grid-column:1/-1}
+  .tab.active{background:#e8c66a;color:#0a0e0c}
+  .tab:hover:not(.active){color:#e8ede9}
 
-  .footer{
-    text-align:center;margin-top:32px;color:#556b60;font-size:11px;
-    letter-spacing:3px;font-weight:700;
+  label{
+    display:block;
+    color:#9aa8a0;
+    font-size:11px;
+    margin:16px 0 8px;
+    letter-spacing:2px;
+    text-transform:uppercase;
+    font-weight:800;
   }
-  .footer span{color:#d4a843}
+  input{
+    width:100%;
+    padding:16px 18px;
+    border-radius:6px;
+    border:1px solid rgba(232,237,233,.12);
+    background:#060a08;
+    color:#e8ede9;
+    font-size:15px;
+    outline:none;
+    font-family:'JetBrains Mono','Courier New',monospace;
+    transition:border .2s;
+  }
+  input:focus{border-color:#e8c66a}
+
+  button.primary{
+    width:100%;
+    padding:16px;
+    border:none;
+    border-radius:6px;
+    cursor:pointer;
+    background:#e8c66a;
+    color:#0a0e0c;
+    font-weight:900;
+    font-size:13px;
+    letter-spacing:2px;
+    margin-top:24px;
+    text-transform:uppercase;
+    transition:all .2s;
+  }
+  button.primary:hover:not(:disabled){background:#f5e5b0;transform:translateY(-1px)}
+  button.primary:disabled{opacity:.4;cursor:not-allowed}
+
+  button.secondary{
+    width:100%;
+    padding:14px;
+    border:1px solid rgba(232,237,233,.15);
+    border-radius:6px;
+    cursor:pointer;
+    background:transparent;
+    color:#e8ede9;
+    font-weight:800;
+    font-size:12px;
+    letter-spacing:2px;
+    margin-top:12px;
+    text-transform:uppercase;
+    transition:all .2s;
+  }
+  button.secondary:hover{border-color:#e8c66a;color:#e8c66a}
+
+  .code-display{
+    font-family:'JetBrains Mono','Courier New',monospace;
+    font-size:32px;
+    letter-spacing:10px;
+    text-align:center;
+    color:#e8c66a;
+    background:#060a08;
+    border:1px solid rgba(232,198,106,.3);
+    padding:28px;
+    border-radius:8px;
+    margin:24px 0;
+    font-weight:800;
+  }
+
+  .step-card-pair{
+    background:rgba(232,198,106,.04);
+    padding:20px;
+    border-radius:6px;
+    border-left:3px solid #e8c66a;
+    color:#c8d4cc;
+    font-size:13px;
+    line-height:2;
+  }
+  .step-card-pair b{color:#e8c66a;font-weight:800}
+  .step-card-pair .num{
+    display:inline-block;
+    width:22px;height:22px;line-height:22px;
+    text-align:center;
+    background:#e8c66a;
+    color:#0a0e0c;
+    border-radius:50%;
+    font-weight:900;
+    font-size:11px;
+    margin-right:10px;
+  }
+
+  .qr-container{
+    margin:24px auto;
+    width:max-content;
+    background:#fff;
+    padding:16px;
+    border-radius:8px;
+  }
+  .qr-container img{display:block;width:280px;height:280px}
+  .qr-empty{
+    width:280px;height:280px;
+    display:flex;align-items:center;justify-content:center;
+    color:#0a0e0c;
+    font-size:13px;
+    background:#fff;
+    font-weight:800;
+    letter-spacing:2px;
+  }
+  .qr-timer{
+    text-align:center;
+    margin-top:12px;
+    color:#6b7a72;
+    font-size:11px;
+    letter-spacing:2px;
+    text-transform:uppercase;
+    font-weight:800;
+  }
+  .qr-timer strong{color:#e8c66a;font-family:'JetBrains Mono','Courier New',monospace;letter-spacing:0}
+
+  .session-box{
+    background:#060a08;
+    border:1px solid rgba(232,198,106,.3);
+    border-radius:6px;
+    padding:16px;
+    max-height:180px;
+    overflow-y:auto;
+    font-family:'JetBrains Mono','Courier New',monospace;
+    font-size:11px;
+    color:#e8c66a;
+    word-break:break-all;
+    margin-top:12px;
+    line-height:1.6;
+  }
+  .session-meta{
+    display:flex;
+    justify-content:space-between;
+    font-size:11px;
+    color:#6b7a72;
+    margin-top:10px;
+    padding:0 4px;
+    letter-spacing:1px;
+    text-transform:uppercase;
+    font-weight:700;
+  }
+  .session-meta strong{color:#e8c66a}
+
+  .btn-row{display:flex;gap:8px;margin-top:14px}
+  .btn-row button{flex:1;margin-top:0}
+
+  .status{text-align:center;margin-top:20px;font-size:12px;letter-spacing:1px;font-weight:700}
+  .status.loading{color:#e8c66a}
+  .status.err{color:#d94444}
+  .status.ok{color:#4a8a5e}
+
+  .success-icon{
+    width:70px;height:70px;
+    margin:8px auto 20px;
+    border-radius:50%;
+    background:#4a8a5e;
+    display:flex;align-items:center;justify-content:center;
+    font-size:36px;color:#fff;font-weight:900;
+  }
+
+  .expiry-warning{
+    background:rgba(217,68,68,.1);
+    border:1px solid rgba(217,68,68,.3);
+    border-radius:6px;
+    padding:12px 16px;
+    font-size:12px;
+    color:#d94444;
+    text-align:center;
+    margin-top:14px;
+    font-weight:800;
+    letter-spacing:1px;
+  }
 
   .hidden{display:none}
 
-  @media(max-width:700px){
-    .tree{font-size:10px;opacity:.5}
-    .tree.left{left:2px}
-    .tree.right{right:2px}
+  @media(max-width:768px){
+    .hero h1{font-size:42px}
+    .hero-sub{font-size:15px}
+    .stats-row{grid-template-columns:repeat(2,1fr)}
+    .features{grid-template-columns:1fr}
+    .steps{grid-template-columns:1fr}
+    .deploy-grid{grid-template-columns:1fr}
+    .dev-card{flex-direction:column;text-align:center;gap:20px}
+    .section-heading{font-size:26px}
+    .topbar{flex-direction:column;gap:16px}
+    .nav-links{gap:16px;font-size:11px}
   }
   @media(max-width:520px){
-    body{padding:12px}
-    .card{padding:24px 18px}
-    h1{font-size:22px;letter-spacing:5px}
-    .code{font-size:26px;letter-spacing:8px;padding:20px}
-    .qr-container img,.qr-empty{width:240px;height:240px}
-    .profile{width:90px;height:90px}
-  }
-  @media(max-width:420px){
     .tree{display:none}
+    .wrap{padding:20px 14px 40px}
+    .hero h1{font-size:36px}
+    .pair-card{padding:28px 20px}
+    .qr-container img,.qr-empty{width:240px;height:240px}
+    .code-display{font-size:24px;letter-spacing:6px;padding:20px}
   }
-</style>
+`;
+
+/* ═══════════════ SHARED HTML/JS ═══════════════ */
+const SHARED_TREES = `
+<div id="snowContainer"></div>
+
+<div class="tree left">
+  <div class="tree-star">&#9733;</div>
+  <div class="tree-rows">   /\\
+  /  \\
+ /    \\
+/______\\</div>
+  <div class="tree-lights">
+    <span class="light r"></span><span class="light y"></span><span class="light b"></span><span class="light g"></span><span class="light r"></span>
+  </div>
+  <div class="tree-rows">    /\\
+   /  \\
+  /    \\
+ /______\\
+    ||
+    ||</div>
+</div>
+
+<div class="tree right">
+  <div class="tree-star">&#9733;</div>
+  <div class="tree-rows">   /\\
+  /  \\
+ /    \\
+/______\\</div>
+  <div class="tree-lights">
+    <span class="light b"></span><span class="light g"></span><span class="light r"></span><span class="light y"></span><span class="light b"></span>
+  </div>
+  <div class="tree-rows">    /\\
+   /  \\
+  /    \\
+ /______\\
+    ||
+    ||</div>
+</div>
+`;
+
+const SHARED_SNOW_JS = `
+(function initSnow() {
+  const container = document.getElementById('snowContainer');
+  if (!container) return;
+  const COUNT = 60;
+  for (let i = 0; i < COUNT; i++) {
+    const flake = document.createElement('div');
+    flake.className = 'snowflake';
+    flake.textContent = ['&#10052;','&#10053;','&#10054;','*','.'][Math.floor(Math.random()*5)];
+    flake.innerHTML = ['&#10052;','&#10053;','&#10054;','*','.'][Math.floor(Math.random()*5)];
+    flake.style.left = Math.random() * 100 + 'vw';
+    flake.style.fontSize = (8 + Math.random() * 16) + 'px';
+    flake.style.animationDuration = (6 + Math.random() * 10) + 's';
+    flake.style.animationDelay = (Math.random() * 15) + 's';
+    flake.style.opacity = (0.4 + Math.random() * 0.6).toFixed(2);
+    container.appendChild(flake);
+  }
+})();
+`;
+
+/* ═══════════════ LANDING PAGE ═══════════════ */
+app.get('/', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>${BOT_NAME} — Landing</title>
+<link rel="icon" href="${PROFILE_IMG}"/>
+<style>${SHARED_CSS}</style>
 </head>
 <body>
-
-<!-- SNOW (JS-generated snowflakes) -->
-<div class="snow-container" id="snowContainer"></div>
-
-<!-- LEFT CHRISTMAS TREE -->
-<div class="tree left">
-  <span class="tree-star">★</span>
-  <span class="tree-art">    /\
-   /  \
-  /    \
- /______\
-    ||
-    ||</span>
-  <div class="tree-lights">
-    <span class="light r"></span>
-    <span class="light y"></span>
-    <span class="light b"></span>
-    <span class="light g"></span>
-    <span class="light r"></span>
-  </div>
-  <span class="tree-art">   /\
-  /  \
- /    \
-/______\
-   ||
-   ||</span>
-</div>
-
-<!-- RIGHT CHRISTMAS TREE -->
-<div class="tree right">
-  <span class="tree-star">★</span>
-  <span class="tree-art">    /\
-   /  \
-  /    \
- /______\
-    ||
-    ||</span>
-  <div class="tree-lights">
-    <span class="light b"></span>
-    <span class="light g"></span>
-    <span class="light r"></span>
-    <span class="light y"></span>
-    <span class="light b"></span>
-  </div>
-  <span class="tree-art">   /\
-  /  \
- /    \
-/______\
-   ||
-   ||</span>
-</div>
+${SHARED_TREES}
 
 <div class="wrap">
-  <div class="profile">
-    <img src="${PROFILE_IMG}" alt="${BOT_NAME}"/>
+  <div class="topbar">
+    <div class="logo-group">
+      <img src="${PROFILE_IMG}" class="logo-img" alt="Logo"/>
+      <div class="logo-text">KLAUS <span>XMD</span></div>
+    </div>
+    <div class="nav-links">
+      <a href="/pair">Get Session</a>
+      <a href="${REPO_URL}" target="_blank">GitHub</a>
+    </div>
   </div>
 
-  <div class="card">
-    <h1>${BOT_NAME}</h1>
-    <div class="sub">CHRISTMAS EDITION</div>
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-tag">WhatsApp Bot · Christmas Edition</div>
+    <h1>KLAUS <span>XMD</span></h1>
+    <p class="hero-sub">The ultimate WhatsApp automation experience. 90+ commands, group guard, AI tools, and full customization. Deploy in minutes.</p>
+    <a href="/pair" class="hero-cta">Get Your Session ID →</a>
+  </section>
+
+  <!-- STATS -->
+  <div class="stats-row">
+    <div class="stat-card">
+      <div class="stat-num">90+</div>
+      <div class="stat-label">Commands</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-num">3</div>
+      <div class="stat-label">Menu Styles</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-num">109</div>
+      <div class="stat-label">Text Effects</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-num">24/7</div>
+      <div class="stat-label">Uptime</div>
+    </div>
+  </div>
+
+  <!-- FEATURES -->
+  <section class="section">
+    <div class="section-title">What It Does</div>
+    <h2 class="section-heading">Powerful <span>Features</span></h2>
+    <div class="features">
+      <div class="feature">
+        <div class="feature-num">01</div>
+        <div class="feature-title">Downloaders</div>
+        <div class="feature-desc">YouTube, TikTok, Instagram, Facebook, Spotify, Twitter, Pinterest. All in one place.</div>
+      </div>
+      <div class="feature">
+        <div class="feature-num">02</div>
+        <div class="feature-title">AI Tools</div>
+        <div class="feature-desc">GPT, Gemini, image generation, summarizer. Ask anything, get answers.</div>
+      </div>
+      <div class="feature">
+        <div class="feature-num">03</div>
+        <div class="feature-title">Stickers</div>
+        <div class="feature-desc">Image to sticker, video to sticker, take someone else's sticker with your own name.</div>
+      </div>
+      <div class="feature">
+        <div class="feature-num">04</div>
+        <div class="feature-title">Text Effects</div>
+        <div class="feature-desc">109 TextPro styles. Neon, fire, chrome, glitter, 3D, and more.</div>
+      </div>
+      <div class="feature">
+        <div class="feature-num">05</div>
+        <div class="feature-title">Group Guard</div>
+        <div class="feature-desc">Antilink, antispam, 3-strike system, per-group settings. Keeps your chat clean.</div>
+      </div>
+      <div class="feature">
+        <div class="feature-num">06</div>
+        <div class="feature-title">Automation</div>
+        <div class="feature-desc">Auto view, react, read, typing, bio, block. The bot handles everything.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEPS -->
+  <section class="section">
+    <div class="section-title">Quick Start</div>
+    <h2 class="section-heading">Up and <span>Running</span></h2>
+    <div class="steps">
+      <div class="step-card">
+        <div class="step-num-big">01</div>
+        <div class="step-title">Get Session</div>
+        <div class="step-desc">Click Get Session ID. Pair your WhatsApp with a code or QR.</div>
+      </div>
+      <div class="step-card">
+        <div class="step-num-big">02</div>
+        <div class="step-title">Deploy</div>
+        <div class="step-desc">Pick a host. Paste SESSION_ID. Deploy. That's it.</div>
+      </div>
+      <div class="step-card">
+        <div class="step-num-big">03</div>
+        <div class="step-title">Use</div>
+        <div class="step-desc">Send .menu in WhatsApp. Bot responds instantly.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DEPLOY -->
+  <section class="section">
+    <div class="section-title">Where to Deploy</div>
+    <h2 class="section-heading">Pick Your <span>Host</span></h2>
+    <div class="deploy-grid">
+      <a class="deploy-card" href="https://render.com" target="_blank">
+        <div class="deploy-card-title">Render</div>
+        <div class="deploy-card-price">Free Tier</div>
+        <div class="deploy-card-desc">Deploy from GitHub in 5 minutes. Best for beginners.</div>
+      </a>
+      <a class="deploy-card" href="https://railway.app" target="_blank">
+        <div class="deploy-card-title">Railway</div>
+        <div class="deploy-card-price">$5/month</div>
+        <div class="deploy-card-desc">Fast, reliable, no credit card for trial. Great for production.</div>
+      </a>
+      <a class="deploy-card" href="https://heroku.com" target="_blank">
+        <div class="deploy-card-title">Heroku</div>
+        <div class="deploy-card-price">Paid</div>
+        <div class="deploy-card-desc">Enterprise-grade. Good for scaling.</div>
+      </a>
+      <a class="deploy-card" href="https://katabump.com" target="_blank">
+        <div class="deploy-card-title">KataBump</div>
+        <div class="deploy-card-price">Panel</div>
+        <div class="deploy-card-desc">Simple control panel. No git required.</div>
+      </a>
+      <a class="deploy-card full" href="/api/download-project">
+        <div class="deploy-card-title">Download Project ZIP</div>
+        <div class="deploy-card-desc" style="margin-top:8px">Full source code. Extract, install, run.</div>
+      </a>
+    </div>
+
+    <div class="code-section">
+      <div class="code-tab">Render Deploy</div>
+      <div class="code-block"><span class="comment"># 1. Push to GitHub (if not done)</span>
+git add . && git commit -m "deploy" && git push
+
+<span class="comment"># 2. Render.com → New Web Service</span>
+<span class="comment">#    Connect your repo</span>
+Build Command: <span class="key">npm install</span>
+Start Command: <span class="key">node index.js</span>
+
+<span class="comment"># 3. Add Environment Variables</span>
+SESSION_ID = your_session_id
+OWNER_NUMBER = 2547XXXXXXXX</div>
+
+      <div class="code-tab">Railway Deploy</div>
+      <div class="code-block">railway login
+railway init
+railway up
+railway variables set SESSION_ID=xxx OWNER_NUMBER=xxx
+railway logs</div>
+
+      <div class="code-tab">Heroku Deploy</div>
+      <div class="code-block">heroku create klaus-xmd
+heroku config:set SESSION_ID=xxx OWNER_NUMBER=xxx
+git push heroku main
+heroku ps:scale worker=1
+heroku logs --tail</div>
+
+      <div class="code-tab">VPS / Local</div>
+      <div class="code-block">git clone ${REPO_URL}
+cd KLAUS-XMD
+npm install
+
+SESSION_ID="xxx" OWNER_NUMBER="xxx" node index.js</div>
+    </div>
+  </section>
+
+  <!-- DEV -->
+  <section class="section">
+    <div class="section-title">Developer</div>
+    <h2 class="section-heading">Built by <span>Warrior Felix</span></h2>
+    <div class="dev-card">
+      <img src="${PROFILE_IMG}" class="dev-img" alt="${OWNER_NAME}"/>
+      <div class="dev-info">
+        <div class="dev-name">${OWNER_NAME}</div>
+        <div class="dev-role">Founder · KLAUS TECH · Nairobi, Kenya</div>
+        <div class="dev-desc">Building automation tools for the modern web. WhatsApp bots, APIs, and developer tools.</div>
+        <div class="dev-links">
+          <a href="https://wa.me/254701881604" class="dev-link">+254 701 881 604</a>
+          <a href="${REPO_URL}" class="dev-link">GitHub</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="page-footer">
+    Powered by <span>KLAUS TECH</span> · Merry Christmas · 2026
+  </footer>
+</div>
+
+<script>${SHARED_SNOW_JS}</script>
+</body>
+</html>`);
+});
+
+/* ═══════════════ PAIRING PAGE ═══════════════ */
+app.get('/pair', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>${BOT_NAME} — Get Session</title>
+<link rel="icon" href="${PROFILE_IMG}"/>
+<style>${SHARED_CSS}</style>
+</head>
+<body>
+${SHARED_TREES}
+
+<div class="wrap pair-wrap">
+  <a href="/" class="back-link">← Back to Home</a>
+
+  <div class="stats-mini">
+    <div class="stat-mini">
+      <div class="stat-mini-num" id="statActive">0</div>
+      <div class="stat-mini-label">Active</div>
+    </div>
+    <div class="stat-mini">
+      <div class="stat-mini-num" id="statTotal">0</div>
+      <div class="stat-mini-label">Total</div>
+    </div>
+    <div class="stat-mini">
+      <div class="stat-mini-num" id="statSuccess">0</div>
+      <div class="stat-mini-label">Success</div>
+    </div>
+  </div>
+
+  <div class="pair-card">
+    <h1 class="pair-title">Get Session ID</h1>
+    <div class="pair-sub">Pair Your WhatsApp</div>
 
     <div class="progress" id="progress">
       <div class="progress-step active" data-step="1">1</div>
@@ -751,118 +1347,81 @@ app.get('/', (req, res) => {
         <button class="tab active" id="tabPair" onclick="switchTab('pair')">Pairing Code</button>
         <button class="tab" id="tabQr" onclick="switchTab('qr')">QR Code</button>
       </div>
-
       <div id="pairForm">
         <label>WhatsApp Number</label>
         <input id="phone" placeholder="254701881604" maxlength="15" autocomplete="off" inputmode="numeric"/>
         <button class="primary" id="btnPair">Generate Pairing Code</button>
       </div>
-
       <div id="qrForm" class="hidden">
-        <div style="text-align:center;color:#8fa99a;font-size:13px;margin:14px 0 6px;letter-spacing:1px">
+        <div style="text-align:center;color:#9aa8a0;font-size:13px;margin:16px 0 8px">
           Generate a QR code and scan it with WhatsApp.
         </div>
         <button class="primary" id="btnQr">Generate QR Code</button>
       </div>
-
       <div id="status1" class="status"></div>
     </div>
 
     <div id="step2Pair" class="hidden">
-      <div style="text-align:center;color:#8fa99a;font-size:12px;letter-spacing:2px;text-transform:uppercase;font-weight:700">
-        Your Pairing Code
-      </div>
-      <div id="code" class="code">----</div>
-      <div class="step">
+      <div style="text-align:center;color:#9aa8a0;font-size:11px;letter-spacing:3px;text-transform:uppercase;font-weight:800;margin-bottom:12px">Your Pairing Code</div>
+      <div id="code" class="code-display">----</div>
+      <div class="step-card-pair">
         <div><span class="num">1</span> Open WhatsApp → Settings → Linked Devices</div>
         <div><span class="num">2</span> Tap <b>"Link with phone number"</b></div>
         <div><span class="num">3</span> Enter the code above → confirm</div>
       </div>
       <div id="status2" class="status loading">Waiting for code entry...</div>
+      <div id="expiryWarnPair" class="expiry-warning hidden">Session expires in <span id="expireTimePair">10:00</span></div>
     </div>
 
     <div id="step2Qr" class="hidden" style="text-align:center">
-      <div style="color:#8fa99a;font-size:12px;letter-spacing:2px;text-transform:uppercase;font-weight:700;margin-bottom:12px">
-        Scan This QR
-      </div>
-      <div class="qr-container" id="qrWrap">
-        <div class="qr-empty" id="qrEmpty">GENERATING QR</div>
-      </div>
-      <div class="qr-timer" id="qrTimer">
-        Refresh in <strong id="qrTime">--</strong>s
-      </div>
+      <div style="color:#9aa8a0;font-size:11px;letter-spacing:3px;text-transform:uppercase;font-weight:800;margin-bottom:16px">Scan This QR</div>
+      <div class="qr-container" id="qrWrap"><div class="qr-empty" id="qrEmpty">GENERATING</div></div>
+      <div class="qr-timer" id="qrTimer">Refresh in <strong id="qrTime">--</strong>s</div>
       <button class="secondary" id="btnRefreshQr" onclick="refreshQr()">Refresh QR</button>
-      <div class="step" style="text-align:left;margin-top:14px">
+      <div class="step-card-pair" style="text-align:left;margin-top:16px">
         <div><span class="num">1</span> Open WhatsApp → Settings → Linked Devices</div>
         <div><span class="num">2</span> Tap <b>"Link a Device"</b></div>
         <div><span class="num">3</span> Point your camera at the QR</div>
       </div>
       <div id="statusQr" class="status loading">Waiting for scan...</div>
+      <div id="expiryWarnQr" class="expiry-warning hidden">Session expires in <span id="expireTimeQr">10:00</span></div>
     </div>
 
     <div id="step3" class="hidden">
-      <div class="success-icon">✓</div>
-      <div style="text-align:center;color:#d4a843;font-weight:900;font-size:18px;margin-bottom:16px;letter-spacing:4px">
-        SESSION READY
-      </div>
-      <div class="step">
-        Copy the SESSION_ID below and paste it as an environment variable on your bot host.
-      </div>
+      <div class="success-icon">&#10003;</div>
+      <div style="text-align:center;color:#e8c66a;font-weight:900;font-size:16px;margin-bottom:16px;letter-spacing:3px;text-transform:uppercase">Session Ready</div>
+      <div class="step-card-pair">Copy the SESSION_ID below and paste it as an environment variable on your bot host.</div>
       <div id="session" class="session-box"></div>
       <div class="session-meta">
-        <span>Length: <strong id="sessionLen">0</strong> chars</span>
+        <span>Length: <strong id="sessionLen">0</strong></span>
         <span>Status: <strong>Ready</strong></span>
       </div>
       <div class="btn-row">
         <button class="copy-btn primary" id="copyBtn" style="margin-top:0">Copy</button>
         <button class="secondary" id="downloadBtn" style="margin-top:0">Download</button>
       </div>
-    </div>
-
-    <div class="hosting-section">
-      <div class="hosting-title">Where To Host</div>
-      <div class="hosting-buttons">
-        <a class="hosting-btn" href="https://render.com" target="_blank">Render</a>
-        <a class="hosting-btn" href="https://railway.app" target="_blank">Railway</a>
-        <a class="hosting-btn" href="https://heroku.com" target="_blank">Heroku</a>
-        <a class="hosting-btn" href="https://katabump.com" target="_blank">KataBump</a>
-        <a class="hosting-btn full" href="/api/download-project">Download Project ZIP</a>
+      <div style="text-align:center;margin-top:16px">
+        <a href="/" class="secondary" style="text-decoration:none;display:inline-block;padding:12px 20px;width:auto">← Back to Home</a>
       </div>
     </div>
   </div>
 
-  <div class="footer">
-    POWERED BY <span>KLAUS TECH</span> · MERRY CHRISTMAS
-  </div>
+  <footer class="page-footer">
+    Powered by <span>KLAUS TECH</span> · Merry Christmas
+  </footer>
 </div>
 
 <script>
-/* ═══ Generate snowflakes ═══ */
-(function generateSnow() {
-  const container = document.getElementById('snowContainer');
-  if (!container) return;
-  const count = 50;
-  for (let i = 0; i < count; i++) {
-    const flake = document.createElement('div');
-    flake.className = 'snowflake';
-    flake.textContent = '❄';
-    flake.style.left = Math.random() * 100 + '%';
-    flake.style.animationDuration = (5 + Math.random() * 10) + 's';
-    flake.style.animationDelay = (Math.random() * 10) + 's';
-    flake.style.fontSize = (8 + Math.random() * 14) + 'px';
-    flake.style.opacity = (0.3 + Math.random() * 0.6);
-    container.appendChild(flake);
-  }
-})();
+${SHARED_SNOW_JS}
 
 const $ = id => document.getElementById(id);
 let pollTimer = null;
 let currentMethod = 'pair';
 let currentId = null;
+let expireTimer = null;
 
-/* Auto-strip non-digits */
 $('phone').addEventListener('input', (e) => {
-  const cleaned = e.target.value.replace(/\D/g, '').slice(0, 15);
+  const cleaned = e.target.value.replace(/\\D/g, '').slice(0, 15);
   if (e.target.value !== cleaned) e.target.value = cleaned;
 });
 
@@ -886,6 +1445,7 @@ function switchTab(method) {
 
 function showFailure(msg) {
   if (pollTimer) clearInterval(pollTimer);
+  if (expireTimer) clearInterval(expireTimer);
   $('step2Pair').classList.add('hidden');
   $('step2Qr').classList.add('hidden');
   $('step1').classList.remove('hidden');
@@ -893,11 +1453,40 @@ function showFailure(msg) {
   $('btnPair').disabled = false;
   $('btnQr').disabled = false;
   $('status1').className = 'status err';
-  $('status1').textContent = msg || 'Something went wrong. Please try again.';
+  $('status1').textContent = msg || 'Something went wrong.';
 }
 
+function fmtTime(s) {
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+
+function startExpireTimer(secs, spanId, warnId) {
+  if (expireTimer) clearInterval(expireTimer);
+  let r = secs;
+  const upd = () => {
+    if (r <= 0) { clearInterval(expireTimer); return; }
+    $(spanId).textContent = fmtTime(r);
+    if (r <= 120) $(warnId).classList.remove('hidden');
+    r--;
+  };
+  upd();
+  expireTimer = setInterval(upd, 1000);
+}
+
+async function updateStats() {
+  try {
+    const r = await fetch('/api/stats');
+    const d = await r.json();
+    $('statActive').textContent = d.activeSessions;
+    $('statTotal').textContent = d.totalSessions;
+    $('statSuccess').textContent = d.totalSuccess;
+  } catch {}
+}
+updateStats();
+setInterval(updateStats, 5000);
+
 $('btnPair').onclick = async () => {
-  const phone = $('phone').value.replace(/\D/g, '');
+  const phone = $('phone').value.replace(/\\D/g, '');
   if (phone.length < 8 || phone.length > 15) {
     $('status1').className = 'status err';
     $('status1').textContent = 'Invalid number. Use 8-15 digits.';
@@ -921,6 +1510,7 @@ $('btnPair').onclick = async () => {
     $('step1').classList.add('hidden');
     $('step2Pair').classList.remove('hidden');
     setProgress(2);
+    updateStats();
     poll(d.id);
   } catch (e) {
     $('status1').className = 'status err';
@@ -932,7 +1522,7 @@ $('btnPair').onclick = async () => {
 $('btnQr').onclick = async () => {
   $('btnQr').disabled = true;
   $('status1').className = 'status loading';
-  $('status1').textContent = 'Generating QR code...';
+  $('status1').textContent = 'Generating QR...';
 
   try {
     const r = await fetch('/api/pair', {
@@ -947,6 +1537,7 @@ $('btnQr').onclick = async () => {
     $('step1').classList.add('hidden');
     $('step2Qr').classList.remove('hidden');
     setProgress(2);
+    updateStats();
     if (d.qr) setQrImage(d.qr);
     pollForQr(d.id);
   } catch (e) {
@@ -959,7 +1550,7 @@ $('btnQr').onclick = async () => {
 async function refreshQr() {
   if (!currentId) return;
   $('btnRefreshQr').disabled = true;
-  $('qrWrap').innerHTML = '<div class="qr-empty" id="qrEmpty">GENERATING QR</div>';
+  $('qrWrap').innerHTML = '<div class="qr-empty" id="qrEmpty">GENERATING</div>';
   try {
     const r = await fetch('/api/refresh-qr/' + currentId, { method: 'POST' });
     const d = await r.json();
@@ -969,8 +1560,7 @@ async function refreshQr() {
 }
 
 function setQrImage(dataUrl) {
-  const wrap = $('qrWrap');
-  wrap.innerHTML = '<img id="qrImg" alt="QR"/>';
+  $('qrWrap').innerHTML = '<img id="qrImg" alt="QR"/>';
   $('qrImg').src = dataUrl;
 }
 
@@ -980,25 +1570,26 @@ function pollForQr(id) {
     try {
       const r = await fetch('/api/status/' + id);
       const d = await r.json();
-
       if (d.status === 'failed') return showFailure(d.error);
-
       if (d.qr && d.status !== 'connected' && d.status !== 'ready') {
         if ($('qrImg')?.src !== d.qr) setQrImage(d.qr);
       }
-
       if (d.qrRefreshIn !== undefined) {
         const t = $('qrTime');
         if (t) t.textContent = d.qrRefreshIn;
       }
-
+      if (d.ageRemaining && !expireTimer) {
+        startExpireTimer(d.ageRemaining, 'expireTimeQr', 'expiryWarnQr');
+      }
       if (d.status === 'ready' && d.sessionId) {
         clearInterval(pollTimer);
+        if (expireTimer) clearInterval(expireTimer);
         $('step2Qr').classList.add('hidden');
         $('step3').classList.remove('hidden');
         setProgress(3);
         $('session').textContent = d.sessionId;
         $('sessionLen').textContent = d.sessionId.length;
+        updateStats();
       } else if (d.status === 'connected') {
         $('statusQr').textContent = 'Connected — generating session...';
       }
@@ -1012,16 +1603,19 @@ function poll(id) {
     try {
       const r = await fetch('/api/status/' + id);
       const d = await r.json();
-
       if (d.status === 'failed') return showFailure(d.error);
-
+      if (d.ageRemaining && !expireTimer) {
+        startExpireTimer(d.ageRemaining, 'expireTimePair', 'expiryWarnPair');
+      }
       if (d.status === 'ready' && d.sessionId) {
         clearInterval(pollTimer);
+        if (expireTimer) clearInterval(expireTimer);
         $('step2Pair').classList.add('hidden');
         $('step3').classList.remove('hidden');
         setProgress(3);
         $('session').textContent = d.sessionId;
         $('sessionLen').textContent = d.sessionId.length;
+        updateStats();
       } else if (d.status === 'connected') {
         $('status2').textContent = 'Connected — generating session...';
       }
@@ -1047,8 +1641,7 @@ $('copyBtn').onclick = async () => {
 };
 
 $('downloadBtn').onclick = () => {
-  const content = $('session').textContent;
-  const blob = new Blob([content], { type: 'text/plain' });
+  const blob = new Blob([$('session').textContent], { type: 'text/plain' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -1063,15 +1656,19 @@ $('downloadBtn').onclick = () => {
 </html>`);
 });
 
+/* Health */
 app.get('/health', (req, res) => res.send('OK'));
 
+/* Cleanup */
 setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of sessions) {
-    if (now - entry.createdAt > 10 * 60 * 1000) destroyEntry(id, entry);
+    if (now - entry.createdAt > SESSION_TIMEOUT_MS) destroyEntry(id, entry);
   }
 }, 60 * 1000);
 
 app.listen(PORT, () => {
-  console.log(`Session site: http://localhost:${PORT}`);
+  console.log(`Server: http://localhost:${PORT}`);
+  console.log(`Landing: http://localhost:${PORT}/`);
+  console.log(`Pairing: http://localhost:${PORT}/pair`);
 });
