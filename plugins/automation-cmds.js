@@ -29,16 +29,16 @@ const MAX_POOL = 30;
 const forcedKeys = () => (lib.FORCE_ALWAYS_ON && Array.isArray(lib.ALWAYS_ON_KEYS) ? lib.ALWAYS_ON_KEYS : []);
 
 const TOGGLES = {
-  alwaysonline:   { label: '🟢 Always Online', aliases: ['alwayson'] },
+  alwaysonline: { label: '🟢 Always Online', aliases: ['alwayson'] },
   autorejectcall: { label: '📞 Auto-Reject Calls', aliases: ['autoreject', 'rejectcall'] },
-  autoview:       { label: '👁️ AutoView Status', aliases: ['autoviewstatus'] },
-  autoreact:      { label: '❤️ AutoReact Commands', aliases: [] },
-  autoread:       { label: '📖 AutoRead Messages', aliases: [] },
-  autotyping:     { label: '⌨️ AutoTyping', aliases: [] },
-  autobio:        { label: '🎵 AutoBio Rotator', aliases: [] },
-  autoblock:      { label: '🛡️ AutoBlock Spammers', aliases: [] },
-  statusreact:    { label: '😀 Status Reaction', aliases: ['autostatusreact', 'autoreactstatus', 'statusautoreact', 'reactstatus'] },
-  autosavestatus: { label: '💾 Auto-Save Status', aliases: ['autosavestat', 'autoss'] }
+  autoview: { label: '👁️ AutoView Status', aliases: ['autoviewstatus'] },
+  autoreact: { label: '❤️ AutoReact Commands', aliases: [] },
+  autoread: { label: '📖 AutoRead Messages', aliases: [] },
+  autotyping: { label: '⌨️ AutoTyping', aliases: [] },
+  autobio: { label: '🎵 AutoBio Rotator', aliases: [] },
+  autoblock: { label: '🛡️ AutoBlock Spammers', aliases: [] },
+  autosaveviewonce: { label: '👁️ Auto-Save View Once', aliases: ['autovv', 'savevo'] },
+  statusreact: { label: '😀 Status Reaction', aliases: ['autostatusreact', 'autoreactstatus', 'statusautoreact', 'reactstatus'] }
 };
 
 const parseMode = (v) => {
@@ -125,7 +125,6 @@ const builder = (key, { label, aliases }) => ({
 module.exports = [
   ...Object.entries(TOGGLES).map(([k, v]) => builder(k, v)),
 
-  /* .autostatus */
   {
     command: 'autostatus',
     aliases: ['statusauto', 'autostatusall'],
@@ -162,7 +161,6 @@ Random emoji: .statusemoji random`
     }
   },
 
-  /* .statusemoji */
   {
     command: 'statusemoji',
     description: 'Set status reaction emoji (or "random")',
@@ -191,7 +189,6 @@ Random emoji: .statusemoji random`
     }
   },
 
-  /* .reactemojis */
   {
     command: 'reactemojis',
     description: 'Set autoreact emoji pool',
@@ -213,7 +210,6 @@ Random emoji: .statusemoji random`
     }
   },
 
-  /* .restartbio */
   {
     command: 'restartbio',
     description: 'Restart AutoBio cycle',
@@ -232,40 +228,39 @@ Random emoji: .statusemoji random`
     }
   },
 
-  /* .savestatus — manual + toggle */
   {
     command: 'savestatus',
-    aliases: ['ss', 'savestat'],
-    description: 'Save a status (reply to it) or toggle auto-save',
+    aliases: ['ss', 'savestat', 'vv', 'viewonce'],
+    description: 'Save a view-once or status (reply to it)',
     category: 'automation',
     owner: true,
     async run(ctx) {
-      const { sock, msg, reply, args, text, config } = ctx;
+      const { sock, msg, reply, config } = ctx;
       if (!isOwnerCtx(ctx)) return reply('❌ Owner only.');
 
       const mode = parseMode(firstArg(ctx));
       if (mode !== null) {
         try {
-          await setBot({ autosavestatus: mode });
-          return reply(`💾 *Auto-Save Status* is now *${mode ? 'ENABLED ✅' : 'DISABLED ❌'}*`);
+          await setBot({ autosaveviewonce: mode });
+          return reply(`👁️ *Auto-Save View Once* is now *${mode ? 'ENABLED ✅' : 'DISABLED ❌'}*`);
         } catch (e) { return reply(`❌ Could not save: ${e.message}`); }
       }
 
-      // Manual save — reply to a status
       const content = require('@whiskeysockets/baileys').normalizeMessageContent(msg.message) || {};
-      const ctxInfo = Object.values(content).find((v) => v?.contextInfo)?.contextInfo;
+      const ctxInfo = Object.values(content).find(v => v?.contextInfo)?.contextInfo;
       const quoted = ctxInfo?.quotedMessage;
+
       if (!quoted) {
         const b = await getSafe();
         return reply(
-`💾 *SAVE STATUS*
+`👁️ *SAVE VIEW ONCE*
 ━━━━━━━━━━━━━━━
-Current: *${b.autosavestatus ? 'AUTO ✅' : 'MANUAL ❌'}*
+Current: *${b.autosaveviewonce ? 'AUTO ✅' : 'MANUAL ❌'}*
 
 *Usage:*
-• Reply to a status with \`.savestatus\` — save it now
-• \`.savestatus on\` — auto-save all statuses
-• \`.savestatus off\` — manual only`
+• Reply to a view-once with \`.vv\`
+• \`.vv on\` — auto-save all view-once
+• \`.vv off\` — manual only`
         );
       }
 
@@ -284,7 +279,7 @@ Current: *${b.autosavestatus ? 'AUTO ✅' : 'MANUAL ❌'}*
         const result = await lib.saveStatus(sock, statusKey, ownerJid, require('../lib/logger'));
 
         if (result.success) {
-          reply(`✅ *Status saved* (${result.type.replace('Message', '')})\n\nCheck your DM!`);
+          reply(`✅ *Saved* (${result.type.replace('Message', '')})\n\nCheck your DM!`);
         } else {
           reply(`❌ Could not save: ${result.reason}`);
         }
@@ -292,7 +287,6 @@ Current: *${b.autosavestatus ? 'AUTO ✅' : 'MANUAL ❌'}*
     }
   },
 
-  /* .automation — view all */
   {
     command: 'automation',
     aliases: ['autos'],
@@ -317,20 +311,20 @@ Current: *${b.autosavestatus ? 'AUTO ✅' : 'MANUAL ❌'}*
       reply(
 `🤖 *AUTOMATION SETTINGS*
 ━━━━━━━━━━━━━━━━
-🟢 AlwaysOnline   : *${flag(b.alwaysonline)}*
-📞 AutoRejectCall : *${flag(b.autorejectcall)}*
-👁️ AutoView       : *${flag(b.autoview)}*
-❤️ AutoReact      : *${flag(b.autoreact)}*
-📖 AutoRead       : *${flag(b.autoread)}*
-⌨️ AutoTyping     : *${flag(b.autotyping)}*
-🎵 AutoBio        : *${flag(b.autobio)}*
-🛡️ AutoBlock      : *${flag(b.autoblock)}*
-😀 StatusReact    : *${flag(b.statusreact)}*
-💾 AutoSaveStatus : *${flag(b.autosavestatus)}*
-😀 StatusEmoji    : *${emojiLabel(b.statusEmoji)}*
-🎨 React pool     : *${b.reactEmojis.join(' ')}*
-📡 Status listener: *${listener}*
-🔧 Helper files   : ${helper}
+🟢 AlwaysOnline    : *${flag(b.alwaysonline)}*
+📞 AutoRejectCall  : *${flag(b.autorejectcall)}*
+👁️ AutoView        : *${flag(b.autoview)}*
+❤️ AutoReact       : *${flag(b.autoreact)}*
+📖 AutoRead        : *${flag(b.autoread)}*
+⌨️ AutoTyping      : *${flag(b.autotyping)}*
+🎵 AutoBio         : *${flag(b.autobio)}*
+🛡️ AutoBlock       : *${flag(b.autoblock)}*
+👁️ AutoSaveViewOnce: *${flag(b.autosaveviewonce)}*
+😀 StatusReact     : *${flag(b.statusreact)}*
+😀 StatusEmoji     : *${emojiLabel(b.statusEmoji)}*
+🎨 React pool      : *${b.reactEmojis.join(' ')}*
+📡 Status listener : *${listener}*
+🔧 Helper files    : ${helper}
 
 💡 Toggle with: *.autostatus on/off*, *.alwaysonline on/off* etc.`
       );

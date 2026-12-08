@@ -46,7 +46,8 @@ const { handleGroupParticipants } = require('./lib/events');
 const { restoreSession, exportSession } = require('./lib/session');
 const {
   autoViewStatus, autoReactCommand, autoRead, autoTyping,
-  startAutoBio, autoBlockCheck, saveStatus
+  startAutoBio, autoBlockCheck, saveStatus,
+  initAutomation
 } = require('./lib/automation');
 const { handleCall } = require('./lib/callHandler');
 const { saveStatus: saveStatusLegacy } = require('./lib/statusSaver');
@@ -236,6 +237,17 @@ async function startBot() {
 
   sock.ev.on('creds.update', saveCreds);
 
+  /* ═══════════════════════════════════════════════════════════
+     ✅ INIT AUTOMATION — attaches all listeners
+     (status, calls, view-once, auto-bio, always-online)
+     ═══════════════════════════════════════════════════════════ */
+  try {
+    await initAutomation(sock);
+    logger.info('[automation] initialized');
+  } catch (e) {
+    logger.error('[automation] init failed: ' + e.message);
+  }
+
   /* ---------- Pairing code ---------- */
   let pairingCodeRequested = false;
   if (!state.creds.registered && loginChoice === '2' && pairingPhone) {
@@ -267,27 +279,23 @@ async function startBot() {
 
     for (const msg of messages) {
       if (msg.key.remoteJid === 'status@broadcast') {
-        // 1. AutoView + AutoReact
         try {
           await autoViewStatus(sock, [msg]);
         } catch (e) {
           logger.warn('autoViewStatus: ' + e.message);
         }
 
-        // 2. Auto-save if enabled
         try {
           const bot = await Promise.resolve(getBot());
           if (bot.autosavestatus && !msg.key.fromMe) {
             const ownerJid = (config.owner?.[0] || '').replace(/\D/g, '') + '@s.whatsapp.net';
 
-            // Try new saveStatus from lib/automation
             if (typeof saveStatus === 'function') {
               const result = await saveStatus(sock, msg.key, ownerJid, logger);
               if (!result.success) {
                 logger.warn(`auto-save failed: ${result.reason}`);
               }
             } else if (typeof saveStatusLegacy === 'function') {
-              // Fallback: old statusSaver
               await saveStatusLegacy(sock, msg);
             }
           }
