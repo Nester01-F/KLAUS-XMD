@@ -1,15 +1,32 @@
 const { getDB, getLeaderboard, getBot, setBot } = require('../lib/database');
 const os = require('os');
+const fs = require('fs');
+const path = require('path');
 
 const GROUP_LINK = 'https://chat.whatsapp.com/GMXcHGCsLEeKPTyHLr4SaG';
 const DEFAULT_REPO = 'https://github.com/Nester01-F/KLAUS-XMD';
 const TZ = process.env.BOT_TIMEZONE || 'Africa/Nairobi';
 const DEFAULT_THEME = process.env.MENU_THEME || 'christmas';
 
+const GITHUB_RAW = 'https://raw.githubusercontent.com/Nester01-F/KLAUS-XMD/main/assets';
+const ASSETS_DIR = path.join(__dirname, '..', 'assets');
+
 const IMAGES = {
-  menu:  ['https://files.catbox.moe/vq3lrp.jpg'],
-  alive: ['https://files.catbox.moe/215u5v.jpg'],
-  repo:  ['https://files.catbox.moe/uzowpu.jpg']
+  menu: [
+    'https://files.catbox.moe/vq3lrp.jpg',
+    `${GITHUB_RAW}/menu.jpg`,
+    path.join(ASSETS_DIR, 'menu.jpg')
+  ],
+  alive: [
+    'https://files.catbox.moe/215u5v.jpg',
+    `${GITHUB_RAW}/alive.jpg`,
+    path.join(ASSETS_DIR, 'alive.jpg')
+  ],
+  repo: [
+    'https://files.catbox.moe/uzowpu.jpg',
+    `${GITHUB_RAW}/repo.jpg`,
+    path.join(ASSETS_DIR, 'repo.jpg')
+  ]
 };
 
 /* ═══════════════ FONTS ═══════════════ */
@@ -82,17 +99,26 @@ function greeting(name) {
   return `${emoji} ${word}, ${name}!`;
 }
 
-async function fetchFirst(urls, t = 8000) {
-  for (const u of urls) {
+async function fetchFirst(sources, t = 8000) {
+  for (const src of sources) {
     try {
+      if (!/^https?:/i.test(src)) {
+        if (fs.existsSync(src)) {
+          const buf = fs.readFileSync(src);
+          if (buf.length > 1000) return buf;
+        }
+        continue;
+      }
       const c = new AbortController();
       const timer = setTimeout(() => c.abort(), t);
-      const r = await fetch(u, { signal: c.signal, headers: { 'User-Agent': 'Mozilla/5.0' } });
+      const r = await fetch(src, { signal: c.signal, headers: { 'User-Agent': 'Mozilla/5.0' } });
       clearTimeout(timer);
       if (!r.ok) continue;
       const b = Buffer.from(await r.arrayBuffer());
       if (b.length > 1000) return b;
-    } catch {}
+    } catch (e) {
+      console.warn(`[ui] ${src}: ${e.message}`);
+    }
   }
   return null;
 }
@@ -147,45 +173,38 @@ const CATS = {
 const catInfo = (c) => CATS[c] || ['📦', c.toUpperCase()];
 
 /* ═══════════════════════════════════════════════════════════════
-   🎨 THEME RENDERERS
+   🎨 17 THEME RENDERERS
    ═══════════════════════════════════════════════════════════════ */
 
 /* ─────── 🎄 CHRISTMAS ─────── */
 function renderChristmas(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, cats, sorted, pushName } = ctx;
-
   const hour = Number(new Date().toLocaleString('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' }));
-  const greetingLine =
+  const greetLine =
     hour < 5  ? '🌙 Silent night, warrior.' :
     hour < 12 ? '🎄 Merry Christmas morning!' :
     hour < 17 ? '🎁 Festive afternoon!' :
-    hour < 21 ? '⭐ Christmas evening!' : '🌟 Cozy night!';
+    hour < 21 ? '⭐ Christmas evening!' : '🌟 Cozy Christmas night!';
 
   let out = '';
   out += `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄\n`;
-  out += `   ⭐ ${bold(botName)} ⭐\n`;
+  out += `   ⭐ *${botName}* ⭐\n`;
   out += `   🎁 Christmas Edition 🎁\n`;
   out += `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄\n\n`;
-
-  out += `${greetingLine}\n`;
+  out += `${greetLine}\n`;
   out += `_Ho ho ho, ${pushName || 'friend'}!_\n\n`;
-
   out += `🔔 *SYSTEM*\n`;
   out += `   👑 Owner  · ${ownerName}\n`;
   out += `   ⚙️ Prefix · \`${prefix}\`\n`;
-  out += `   🌐 Mode   · Public\n`;
   out += `   ⏱️ Uptime · ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `   💾 RAM    · ${getMem()}\n`;
   out += `   🔌 Cmds   · ${plugins.size}\n`;
   out += `   🕒 Time   · ${time} · ${day}\n\n`;
-
   out += `🧦 *YOUR STOCKING*\n`;
   out += `   🏅 Rank  · ${userRank(myCmds)}\n`;
   out += `   📈 Used  · ${myCmds} commands\n`;
   out += `   📶 Level · ${levelBar(myCmds)}\n\n`;
-
   out += `🎁━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎁\n\n`;
-
   for (const cat of sorted) {
     const [emoji, label] = catInfo(cat);
     const cmds = cats[cat].sort();
@@ -193,47 +212,37 @@ function renderChristmas(ctx) {
     for (const c of cmds) out += `   ⭐ \`${prefix}${c}\`\n`;
     out += `\n`;
   }
-
   out += `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄\n`;
   out += `💡 \`${prefix}menu <cat>\` — details\n`;
   out += `🎨 \`${prefix}menustyle\` — change look\n`;
   out += `🎁 ${GROUP_LINK}\n`;
   out += `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄\n\n`;
   out += `_🎅 Merry Christmas · ${botName} · ${ownerName}_`;
-
   return out;
 }
 
 /* ─────── ❄️ SNOW ─────── */
 function renderSnow(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, cats, sorted, pushName } = ctx;
-
   let out = '';
   out += `❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️\n`;
-  out += `   ❄️ ${fraktur(botName)} ❄️\n`;
+  out += `   ❄️ *${botName}* ❄️\n`;
   out += `   ⛄ Winter Edition\n`;
   out += `❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️\n\n`;
-
-  const h = new Date().getHours();
-  out += `⭐ Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}, ${pushName || 'friend'}!\n`;
+  out += `${greeting(pushName)}\n`;
   out += `_Let it snow, let it snow!_\n\n`;
-
   out += `❄️ *SYSTEM*\n`;
   out += `   ⛄ Owner    · ${ownerName}\n`;
   out += `   ⚙️ Prefix   · \`${prefix}\`\n`;
-  out += `   🌐 Mode     · Public\n`;
   out += `   ⏱️ Uptime   · ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `   💾 RAM      · ${getMem()}\n`;
   out += `   🔌 Commands · ${plugins.size}\n`;
   out += `   🕒 Time     · ${time} · ${day}\n\n`;
-
   out += `⛄ *YOUR PROFILE*\n`;
   out += `   🏅 Rank  · ${userRank(myCmds)}\n`;
   out += `   📈 Used  · ${myCmds} commands\n`;
   out += `   📶 Level · ${levelBar(myCmds)}\n\n`;
-
   out += `❄️━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━❄️\n\n`;
-
   for (const cat of sorted) {
     const [emoji, label] = catInfo(cat);
     const cmds = cats[cat].sort();
@@ -241,14 +250,12 @@ function renderSnow(ctx) {
     for (const c of cmds) out += `   ❅ \`${prefix}${c}\`\n`;
     out += `\n`;
   }
-
   out += `❄️━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━❄️\n`;
   out += `💡 \`${prefix}menu <cat>\`\n`;
   out += `🎨 \`${prefix}menustyle\`\n`;
   out += `🎁 ${GROUP_LINK}\n`;
   out += `❄️━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━❄️\n\n`;
   out += `_❄️ Stay frosty · ${botName}_`;
-
   return out;
 }
 
@@ -256,37 +263,14 @@ function renderSnow(ctx) {
 function renderApple(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, date, cats, sorted, pushName } = ctx;
   const sections = [];
-
-  sections.push(
-`⚡ ${bold(botName)}
-
-${greeting(pushName)}
-_Think different._
-
-👤 *${ownerName}*  ·  ⚙️ \`${prefix}\`  ·  🌐 Public
-⏱️ ${fmtUptime(Date.now() - db.stats.startedAt)}  ·  💾 ${getMem()}  ·  🔌 ${plugins.size} commands
-🕒 ${time} ${day} ${date}`
-  );
-
-  sections.push(
-`📊 *YOUR PROFILE*
-🏅 Rank · *${userRank(myCmds)}*
-📈 Used · *${myCmds} commands*
-📶 Level · ${levelBar(myCmds)}`
-  );
-
+  sections.push(`⚡ ${bold(botName)}\n\n${greeting(pushName)}\n_Think different._\n\n👤 *${ownerName}*  ·  ⚙️ \`${prefix}\`  ·  🌐 Public\n⏱️ ${fmtUptime(Date.now() - db.stats.startedAt)}  ·  💾 ${getMem()}  ·  🔌 ${plugins.size} commands\n🕒 ${time} ${day} ${date}`);
+  sections.push(`📊 *YOUR PROFILE*\n🏅 Rank · *${userRank(myCmds)}*\n📈 Used · *${myCmds} commands*\n📶 Level · ${levelBar(myCmds)}`);
   for (const cat of sorted) {
     const [emoji, label] = catInfo(cat);
     const cmds = cats[cat].sort();
     sections.push(`${emoji} *${label}* · ${cmds.length}\n${cmds.map(c => `  · \`${prefix}${c}\``).join('\n')}`);
   }
-
-  sections.push(
-`💡 \`${prefix}menu <cat>\` for details
-🎨 \`${prefix}menustyle\` to change look
-📢 ${GROUP_LINK}`
-  );
-
+  sections.push(`💡 \`${prefix}menu <cat>\` for details\n🎨 \`${prefix}menustyle\` to change look\n📢 ${GROUP_LINK}`);
   return sections.join('\n\n');
 }
 
@@ -294,33 +278,27 @@ _Think different._
 function renderMono(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, date, cats, sorted } = ctx;
   let out = '';
-
   out += `██████████████████████████████████████\n`;
   out += `  ${botName.toUpperCase()}\n`;
   out += `██████████████████████████████████████\n\n`;
-
   out += `${ownerName}\n`;
   out += `Prefix ${prefix}  ·  Public\n`;
   out += `Uptime ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `RAM ${getMem()}  ·  ${plugins.size} cmds\n`;
   out += `${time}  ${day}  ${date}\n\n`;
-
   out += `──────────────────────────────────────\n`;
   out += `  ${userRank(myCmds)}  ·  ${myCmds} used\n`;
   out += `  ${levelBar(myCmds)}\n`;
   out += `──────────────────────────────────────\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `${label.toUpperCase()}  ▸  ${cats[cat].length}\n`;
     for (const c of cats[cat].sort()) out += `  ▸ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `▸ ${prefix}menu <cat>  ─  details\n`;
   out += `▸ ${prefix}menustyle  ─  change look\n`;
   out += `▸ ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -328,36 +306,29 @@ function renderMono(ctx) {
 function renderCoffee(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, date, cats, sorted, pushName } = ctx;
   let out = '';
-
   out += `☕ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
   out += `  ${botName}\n`;
   out += `  ☕  brewed fresh\n`;
   out += `☕ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
-
   out += `${greeting(pushName)}\n`;
   out += `_Slow mornings, warm coffee._\n\n`;
-
   out += `👑 ${ownerName}\n`;
   out += `⚙️ prefix ${prefix}\n`;
   out += `⏱️ ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `💾 ${getMem()}\n`;
   out += `🔌 ${plugins.size} commands\n`;
   out += `🕒 ${time} · ${day} · ${date}\n\n`;
-
   out += `🏅 ${userRank(myCmds)} · ${myCmds} used\n`;
   out += `${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `┌─ ☕ ${label}\n`;
     for (const c of cats[cat].sort()) out += `│ → ${prefix}${c}\n`;
     out += `└─────────────────────\n\n`;
   }
-
   out += `☕ ${prefix}menu <cat>  ─  details\n`;
   out += `☕ ${prefix}menustyle  ─  change look\n`;
   out += `☕ ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -365,32 +336,25 @@ function renderCoffee(ctx) {
 function renderStarfield(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted, pushName } = ctx;
   let out = '';
-
   out += `✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦\n`;
   out += `  ⋆ ${fraktur(botName)} ⋆\n`;
   out += `✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦\n\n`;
-
   out += `${greeting(pushName)}\n`;
   out += `_Written in the stars._\n\n`;
-
   out += `✦ ${ownerName}  ·  ${prefix}\n`;
   out += `✦ ${fmtUptime(Date.now() - db.stats.startedAt)}  ·  ${getMem()}\n`;
   out += `✦ ${plugins.size} commands  ·  ${time}\n\n`;
-
   out += `✦ Rank: ${userRank(myCmds)}  ·  ${myCmds} used\n`;
   out += `✦ ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `✦ ⋆ ${label} ⋆ ${cats[cat].length}\n`;
     for (const c of cats[cat].sort()) out += `  ⋆ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `✦ ${prefix}menu <cat>\n`;
   out += `✦ ${prefix}menustyle\n`;
   out += `✦ ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -398,29 +362,23 @@ function renderStarfield(ctx) {
 function renderY2K(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ\n`;
   out += `  ${script(botName)}\n`;
   out += `☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ\n\n`;
-
   out += `☆ ${ownerName}\n`;
   out += `☆ ${prefix}  ·  ${plugins.size} cmds\n`;
   out += `☆ ${fmtUptime(Date.now() - db.stats.startedAt)}  ·  ${time}\n\n`;
-
   out += `☆ ${userRank(myCmds)}  ·  ${myCmds} used\n`;
   out += `☆ ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `☆ ${label}  (${cats[cat].length})\n`;
     for (const c of cats[cat].sort()) out += `  ☆ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `☆ ${prefix}menu <cat>\n`;
   out += `☆ ${prefix}menustyle\n`;
   out += `☆ ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -428,35 +386,29 @@ function renderY2K(ctx) {
 function renderSpaceX(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `╾━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╼\n`;
   out += `    ${bold(botName)}\n`;
   out += `    🚀  launch ready\n`;
   out += `╾━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╼\n\n`;
-
   out += `${ownerName}\n`;
   out += `prefix ${prefix}  ·  public\n`;
   out += `uptime ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `ram ${getMem()}\n`;
   out += `${plugins.size} commands\n`;
   out += `${time}\n\n`;
-
   out += `═══ PROFILE ═══\n`;
   out += `${userRank(myCmds)}\n`;
   out += `${myCmds} used\n`;
   out += `${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `▌${label} (${cats[cat].length})\n`;
     for (const c of cats[cat].sort()) out += `▌ » ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `${prefix}menu <cat>  ─  details\n`;
   out += `${prefix}menustyle  ─  change\n`;
   out += GROUP_LINK;
-
   return out;
 }
 
@@ -464,35 +416,29 @@ function renderSpaceX(ctx) {
 function renderArcade(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `▶ ●●●●●●●●●●●●●●●●●●●●●●●●●●●●\n`;
   out += `  🕹️  ${bold(botName)}\n`;
   out += `  ▶  INSERT COIN\n`;
   out += `▶ ●●●●●●●●●●●●●●●●●●●●●●●●●●●●\n\n`;
-
   out += `${ownerName}\n`;
   out += `prefix ${prefix}\n`;
   out += `uptime ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `ram ${getMem()}\n`;
   out += `${plugins.size} cmds\n`;
   out += `${time}\n\n`;
-
   out += `▶ HIGH SCORE\n`;
   out += `▶ ${userRank(myCmds)}\n`;
   out += `▶ ${myCmds} used\n`;
   out += `▶ ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `▶ ${label} (${cats[cat].length})\n`;
     for (const c of cats[cat].sort()) out += `  ▶ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `▶ ${prefix}menu <cat>\n`;
   out += `▶ ${prefix}menustyle\n`;
   out += `▶ ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -500,29 +446,23 @@ function renderArcade(ctx) {
 function renderBamboo(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `\n  ${botName}\n`;
   out += `  ───────────────\n\n`;
-
   out += `  ${ownerName}\n`;
   out += `  prefix ${prefix}\n`;
   out += `  ${plugins.size} commands\n`;
   out += `  ${time}\n\n`;
-
   out += `  ${userRank(myCmds)}  ·  ${myCmds} used\n`;
   out += `  ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `  ${label}\n`;
     for (const c of cats[cat].sort()) out += `    · ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `  ${prefix}menu <cat>\n`;
   out += `  ${prefix}menustyle\n`;
   out += `  ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -530,34 +470,28 @@ function renderBamboo(ctx) {
 function renderSynthwave(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼\n`;
   out += `  ${fraktur(botName)}\n`;
   out += `  🌈  synthwave\n`;
   out += `▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼\n\n`;
-
   out += `▲ ${ownerName}\n`;
   out += `▼ prefix ${prefix}\n`;
   out += `▲ uptime ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `▼ ram ${getMem()}\n`;
   out += `▲ ${plugins.size} cmds\n`;
   out += `▼ ${time}\n\n`;
-
   out += `◆ ${userRank(myCmds)}\n`;
   out += `◆ ${myCmds} used\n`;
   out += `◆ ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `▲ ${label} (${cats[cat].length})\n`;
     for (const c of cats[cat].sort()) out += `  ▼ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `▲ ${prefix}menu <cat>\n`;
   out += `▼ ${prefix}menustyle\n`;
   out += `▲ ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -565,31 +499,25 @@ function renderSynthwave(ctx) {
 function renderNotebook(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `📓 ────────────────────────\n`;
   out += `  ${botName}\n`;
   out += `  ${time}\n`;
   out += `─────────────────────────────\n\n`;
-
   out += `👤 ${ownerName}\n`;
   out += `⚙️ prefix ${prefix}\n`;
   out += `🔌 ${plugins.size} commands\n`;
   out += `⏱️ ${fmtUptime(Date.now() - db.stats.startedAt)}\n\n`;
-
   out += `🏅 ${userRank(myCmds)} · ${myCmds} used\n`;
   out += `${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `┌─ ${label}\n`;
     for (const c of cats[cat].sort()) out += `│ ✎ ${prefix}${c}\n`;
     out += `└──────────────────\n\n`;
   }
-
   out += `${prefix}menu <cat>\n`;
   out += `${prefix}menustyle\n`;
   out += GROUP_LINK;
-
   return out;
 }
 
@@ -597,31 +525,25 @@ function renderNotebook(ctx) {
 function renderNature(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `🌿 ━━━━━━━━━━━━━━━━━━━━━━ 🌿\n`;
   out += `  ${botName}\n`;
   out += `  🍃  fresh\n`;
   out += `🌿 ━━━━━━━━━━━━━━━━━━━━━━ 🌿\n\n`;
-
   out += `🌿 ${ownerName}\n`;
   out += `🍃 prefix ${prefix}\n`;
   out += `🌿 ${plugins.size} cmds\n`;
   out += `🍃 ${time}\n\n`;
-
   out += `🌿 ${userRank(myCmds)} · ${myCmds} used\n`;
   out += `🌿 ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `🌿 ${label}\n`;
     for (const c of cats[cat].sort()) out += `  ❦ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `🌿 ${prefix}menu <cat>\n`;
   out += `🍃 ${prefix}menustyle\n`;
   out += `🌿 ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -629,32 +551,26 @@ function renderNature(ctx) {
 function renderPastel(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `♡ ━━━━━━━━━━━━━━━━━━━━━━ ♡\n`;
   out += `  ${botName}\n`;
   out += `  ♡  kawaii\n`;
   out += `♡ ━━━━━━━━━━━━━━━━━━━━━━ ♡\n\n`;
-
   out += `♡ ${ownerName}\n`;
   out += `♡ prefix ${prefix}\n`;
   out += `♡ ${plugins.size} cmds\n`;
   out += `♡ ${time}\n\n`;
-
   out += `♡ ${userRank(myCmds)}\n`;
   out += `♡ ${myCmds} used\n`;
   out += `♡ ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `♡ ${label} (${cats[cat].length})\n`;
     for (const c of cats[cat].sort()) out += `  ♡ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `♡ ${prefix}menu <cat>\n`;
   out += `♡ ${prefix}menustyle\n`;
   out += `♡ ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -662,32 +578,26 @@ function renderPastel(ctx) {
 function renderBauhaus(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `■◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼■\n`;
   out += `  ${bold(botName)}\n`;
   out += `  ◼  form\n`;
   out += `■◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼■\n\n`;
-
   out += `▪ ${ownerName}\n`;
   out += `▪ ${prefix}  ·  ${plugins.size} cmds\n`;
   out += `▪ ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `▪ ${time}\n\n`;
-
   out += `■ ${userRank(myCmds)}\n`;
   out += `■ ${myCmds} used\n`;
   out += `■ ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `■ ${label} (${cats[cat].length})\n`;
     for (const c of cats[cat].sort()) out += `  ▸ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `▪ ${prefix}menu <cat>\n`;
   out += `▪ ${prefix}menustyle\n`;
   out += `▪ ${GROUP_LINK}`;
-
   return out;
 }
 
@@ -695,36 +605,30 @@ function renderBauhaus(ctx) {
 function renderNewspaper(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, date, cats, sorted } = ctx;
   let out = '';
-
   out += `═══════════════════════════════════\n`;
   out += `  ${bold(botName)}\n`;
   out += `  ${day}, ${date}\n`;
   out += `═══════════════════════════════════\n\n`;
-
   out += `📰 EDITION ${time}\n\n`;
   out += `Owner: ${ownerName}\n`;
   out += `Prefix: ${prefix}\n`;
   out += `Commands: ${plugins.size}\n`;
   out += `Uptime: ${fmtUptime(Date.now() - db.stats.startedAt)}\n\n`;
-
   out += `───────────────────────────────\n`;
   out += `YOUR STATS\n`;
   out += `───────────────────────────────\n`;
   out += `${userRank(myCmds)} · ${myCmds} used\n`;
   out += `${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `▸ ${label}  (${cats[cat].length})\n`;
     for (const c of cats[cat].sort()) out += `   ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `───────────────────────────────\n`;
   out += `${prefix}menu <cat>  ─  details\n`;
   out += `${prefix}menustyle  ─  change\n`;
   out += GROUP_LINK;
-
   return out;
 }
 
@@ -732,53 +636,47 @@ function renderNewspaper(ctx) {
 function renderOcean(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-
   out += `🌊 ≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈ 🌊\n`;
   out += `  ${botName}\n`;
   out += `  ~  calm\n`;
   out += `🌊 ≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈ 🌊\n\n`;
-
   out += `~ ${ownerName}\n`;
   out += `~ ${prefix}  ·  ${plugins.size} cmds\n`;
   out += `~ ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
   out += `~ ${time}\n\n`;
-
   out += `≈ ${userRank(myCmds)}  ·  ${myCmds} used\n`;
   out += `≈ ${levelBar(myCmds)}\n\n`;
-
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
     out += `~ ${label} (${cats[cat].length})\n`;
     for (const c of cats[cat].sort()) out += `  ~ ${prefix}${c}\n`;
     out += `\n`;
   }
-
   out += `~ ${prefix}menu <cat>\n`;
   out += `~ ${prefix}menustyle\n`;
   out += `~ ${GROUP_LINK}`;
-
   return out;
 }
 
 /* ═══════════════ THEME REGISTRY ═══════════════ */
 const THEMES = {
-  christmas: { label: 'Christmas 🎄', render: renderChristmas },
-  snow: { label: 'Snow ❄️', render: renderSnow },
-  apple: { label: 'Apple', render: renderApple },
-  mono: { label: 'Mono', render: renderMono },
-  coffee: { label: 'Coffee', render: renderCoffee },
-  starfield: { label: 'Starfield', render: renderStarfield },
-  y2k: { label: 'Y2K', render: renderY2K },
-  spacex: { label: 'SpaceX', render: renderSpaceX },
-  arcade: { label: 'Arcade', render: renderArcade },
-  bamboo: { label: 'Bamboo', render: renderBamboo },
-  synthwave: { label: 'Synthwave', render: renderSynthwave },
-  notebook: { label: 'Notebook', render: renderNotebook },
-  nature: { label: 'Nature', render: renderNature },
-  pastel: { label: 'Pastel', render: renderPastel },
-  bauhaus: { label: 'Bauhaus', render: renderBauhaus },
-  newspaper: { label: 'Newspaper', render: renderNewspaper },
-  ocean: { label: 'Ocean', render: renderOcean }
+  christmas: { label: '🎄 Christmas', render: renderChristmas },
+  snow: { label: '❄️ Snow', render: renderSnow },
+  apple: { label: '🍎 Apple', render: renderApple },
+  mono: { label: '🖤 Mono', render: renderMono },
+  coffee: { label: '☕ Coffee', render: renderCoffee },
+  starfield: { label: '⭐ Starfield', render: renderStarfield },
+  y2k: { label: '🎧 Y2K', render: renderY2K },
+  spacex: { label: '🚀 SpaceX', render: renderSpaceX },
+  arcade: { label: '🕹️ Arcade', render: renderArcade },
+  bamboo: { label: '🍃 Bamboo', render: renderBamboo },
+  synthwave: { label: '🌈 Synthwave', render: renderSynthwave },
+  notebook: { label: '📓 Notebook', render: renderNotebook },
+  nature: { label: '🌿 Nature', render: renderNature },
+  pastel: { label: '🍭 Pastel', render: renderPastel },
+  bauhaus: { label: '■ Bauhaus', render: renderBauhaus },
+  newspaper: { label: '📰 Newspaper', render: renderNewspaper },
+  ocean: { label: '🌊 Ocean', render: renderOcean }
 };
 
 async function getTheme() {
@@ -795,7 +693,7 @@ module.exports = [
     description: 'Show command menu',
     category: 'main',
     async run({ sock, from, sender, text, reply, config, plugins, msg }) {
-      const { name, theme } = await getTheme();
+      const { theme } = await getTheme();
       const prefix = config.prefix || '.';
       const botName = config.botName || 'KLAUS XMD';
       const ownerName = config.ownerName || 'Warrior Felix';
@@ -807,7 +705,6 @@ module.exports = [
         (cats[c] = cats[c] || []).push(n);
       }
 
-      // Drill-down
       if (text?.trim()) {
         const cat = text.trim().toLowerCase();
         const list = (cats[cat] || []).sort();
@@ -826,7 +723,6 @@ module.exports = [
         return send(sock, from, 'menu', out, true);
       }
 
-      // Full menu
       const db = getDB();
       const lb = getLeaderboard();
       const myCmds = lb?.commands?.[sender] || 0;
@@ -845,7 +741,6 @@ module.exports = [
     }
   },
 
-  /* ═══ MENU STYLE ═══ */
   {
     command: 'menustyle',
     aliases: ['menutheme', 'theme'],
@@ -865,7 +760,7 @@ module.exports = [
           list += `${active} \`${k}\`  ─  ${t.label}\n`;
         });
         list += `\nCurrent: *${name}*\n`;
-        list += `Usage: \`${p}menustyle christmas\``;
+        list += `Usage: \`${p}menustyle apple\``;
         return reply(list);
       }
 
@@ -874,7 +769,6 @@ module.exports = [
     }
   },
 
-  /* ═══ ALIVE ═══ */
   {
     command: 'alive',
     aliases: ['status'],
@@ -889,23 +783,22 @@ module.exports = [
 
       const t =
 `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
-   ⭐ ${bold(botName)} ⭐
+   ⭐ *${botName}* ⭐
    🎁 Christmas Edition 🎁
 🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
 
 🔔 *BOT STATUS*
-   ✅ State     · ONLINE
-   ⏱️ Uptime    · ${fmtUptime(Date.now() - db.stats.startedAt)}
-   🔌 Commands  · ${plugins.size}
-   ⚙️ Prefix    · \`${config.prefix || '.'}\`
-   💾 Memory    · ${getMem()}
-   🖥️ Host      · ${process.env.DYNO || os.platform()}
-   🟩 Node      · ${process.version}
-   🕒 Time      · ${time} · ${date}
+   ✅ State    · ONLINE
+   ⏱️ Uptime   · ${fmtUptime(Date.now() - db.stats.startedAt)}
+   🔌 Commands · ${plugins.size}
+   ⚙️ Prefix   · \`${config.prefix || '.'}\`
+   💾 Memory   · ${getMem()}
+   🖥️ Host     · ${process.env.DYNO || os.platform()}
+   🕒 Time     · ${time} · ${date}
 
 🧦 *YOU*
-   🏅 Rank      · ${userRank(myCmds)}
-   📈 Used      · ${myCmds} commands
+   🏅 Rank · ${userRank(myCmds)}
+   📈 Used · ${myCmds} commands
 
 🎅 _${botName} · ${config.ownerName || 'Warrior Felix'}_`;
 
@@ -913,7 +806,6 @@ module.exports = [
     }
   },
 
-  /* ═══ PING ═══ */
   {
     command: 'ping',
     aliases: ['latency'],
@@ -935,7 +827,6 @@ module.exports = [
     }
   },
 
-  /* ═══ UPTIME ═══ */
   {
     command: 'uptime',
     description: 'Uptime',
@@ -958,7 +849,6 @@ module.exports = [
     }
   },
 
-  /* ═══ REPO ═══ */
   {
     command: 'repo',
     aliases: ['github', 'source'],
@@ -982,9 +872,9 @@ module.exports = [
   },
 
   { command: 'star', category: 'main', description: 'Star repo',
-    async run({ reply, config }) { reply(`⭐ ${bold('STAR THE REPO')}\n${config.repo || DEFAULT_REPO}/stargazers`); } },
+    async run({ reply, config }) { reply(`⭐ *STAR THE REPO*\n${config.repo || DEFAULT_REPO}/stargazers`); } },
   { command: 'fork', category: 'main', description: 'Fork repo',
-    async run({ reply, config }) { reply(`🍴 ${bold('FORK THE REPO')}\n${config.repo || DEFAULT_REPO}/fork`); } },
+    async run({ reply, config }) { reply(`🍴 *FORK THE REPO*\n${config.repo || DEFAULT_REPO}/fork`); } },
   { command: 'issues', category: 'main', description: 'Report bugs',
-    async run({ reply, config }) { reply(`🐞 ${bold('REPORT AN ISSUE')}\n${config.repo || DEFAULT_REPO}/issues/new`); } }
+    async run({ reply, config }) { reply(`🐞 *REPORT AN ISSUE*\n${config.repo || DEFAULT_REPO}/issues/new`); } }
 ];
