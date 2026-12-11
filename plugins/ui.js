@@ -13,6 +13,16 @@ function fmtUptime(ms) {
   return d ? `${d}d ${h}h ${m}m` : h ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
 }
 
+// Full uptime including seconds, e.g. 1d 2h 3m 4s
+function fmtUptimeFull(ms) {
+  const s = Math.floor(ms / 1000);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return [d ? `${d}d` : '', (d || h) ? `${h}h` : '', (d || h || m) ? `${m}m` : '', `${sec}s`].filter(Boolean).join(' ');
+}
+
 function userRank(n) {
   if (n >= 100) return 'PRO';
   if (n >= 50) return 'ACTIVE';
@@ -20,7 +30,7 @@ function userRank(n) {
   return 'NEWBIE';
 }
 
-// Works whether getDB()  is sync or async, and never throws.
+// Works whether getDB() is sync or async, and never throws.
 async function getUptimeMs() {
   try {
     const db = await Promise.resolve(typeof getDB === 'function' ? getDB() : null);
@@ -43,11 +53,11 @@ async function getMyCmds(sender) {
 const ramMB = () => (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
 
 // Sends an image with the text as caption. Falls back to plain text if the image fails.
-// Long text (over 1000 chars) is sent as the image first, then the text.
-async function sendWithImage({ sock, from, msg, reply, url, caption, log }) {
+// Long text (over 1000 chars) is sent as image then text, unless single=true (always one message).
+async function sendWithImage({ sock, from, msg, reply, url, caption, log, single = false }) {
   if (!url) return reply(caption);
   try {
-    if (caption.length <= 1000) {
+    if (single || caption.length <= 1000) {
       await sock.sendMessage(from, { image: { url }, caption }, { quoted: msg });
     } else {
       await sock.sendMessage(from, { image: { url } }, { quoted: msg });
@@ -99,8 +109,7 @@ module.exports = [
         for (const cat of sorted) {
           const list = cats[cat].sort();
           txt += `═══ ${cat.toUpperCase()} ═══ (${list.length})\n`;
-          for (const c of list) txt += `➤ ${prefix}${c}\n`;
-          txt += `\n`;
+          txt += `➤ ` + list.map(c => `${prefix}${c}`).join(' • ') + `\n\n`;
         }
 
         txt += `═══════════════════════\n`;
@@ -108,7 +117,7 @@ module.exports = [
         txt += `➤ ${GROUP_LINK}\n`;
         txt += `\n⚡ ${config.botName || 'KLAUS XMD'} · ${config.ownerName || 'Warrior Felix'}`;
 
-        await sendWithImage({ sock, from, msg, reply, url: config.images?.menu || config.images?.alive, caption: txt, log });
+        await sendWithImage({ sock, from, msg, reply, url: config.images?.menu || config.images?.alive, caption: txt, log, single: true });
         log.info('[menu] sent OK');
       } catch (e) {
         log.error('[menu] FAILED: ' + e.message);
@@ -180,16 +189,45 @@ module.exports = [
   /* ===================== UPTIME ===================== */
   {
     command: 'uptime',
-    description: 'Uptime',
+    aliases: ['runtime'],
+    description: 'How long the bot has been running',
     category: 'main',
-    async run({ reply, logger }) {
+    async run({ reply, config, plugins, logger }) {
       const log = logger || console;
       log.info('[uptime] running');
       try {
-        await reply(`Uptime: ${fmtUptime(await getUptimeMs())}`);
+        const ms = await getUptimeMs();
+        let since = '';
+        try {
+          since = new Date(Date.now() - ms).toLocaleString('en-GB', {
+            timeZone: config.timezone || undefined,
+            day: '2-digit', month: 'short', year: 'numeric',
+            hour: '2-digit', minute: '2-digit', hour12: false
+          });
+        } catch {
+          since = new Date(Date.now() - ms).toUTCString();
+        }
+
+        const txt =
+`┏━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  ⏱️ *UPTIME*
+┗━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+🟢 *ONLINE FOR*
+   ${fmtUptimeFull(ms)}
+
+📅 *SINCE*    ${since}
+🖥️ *SERVER*   ${fmtUptime(os.uptime() * 1000)}
+💾 *RAM*      ${ramMB()} MB
+📦 *COMMANDS* ${plugins.size}
+
+> ${config.botName || 'KLAUS XMD'}`;
+
+        await reply(txt);
         log.info('[uptime] sent OK');
       } catch (e) {
         log.error('[uptime] FAILED: ' + e.message);
+        try { await reply(`❌ Uptime error: ${e.message}`); } catch {}
       }
     }
   },
@@ -212,12 +250,48 @@ module.exports = [
   /* ===================== PING ===================== */
   {
     command: 'ping',
-    description: 'Ping',
+    aliases: ['speed', 'latency'],
+    description: 'Check bot speed',
     category: 'main',
-    async run({ reply }) {
-      const t = Date.now();
-      await reply('Pinging...');
-      reply(`Pong! ${Date.now() - t}ms`);
+    async run({ sock, msg, from, reply, config, logger }) {
+      const log = logger || console;
+      log.info('[ping] running');
+      try {
+        // Round trip: how long WhatsApp takes to accept a message from us
+        const t = Date.now();
+        const sent = await sock.sendMessage(from, { text: '🏓 Pinging...' }, { quoted: msg });
+        const ms = Date.now() - t;
+
+        const level = ms < 300 ? ['🟢', 'EXCELLENT'] : ms < 700 ? ['🟡', 'GOOD'] : ms < 1500 ? ['🟠', 'SLOW'] : ['🔴', 'LAGGY'];
+        const filled = Math.max(1, Math.min(10, Math.round(10 - ms / 150)));
+        const bar = '█'.repeat(filled) + '░'.repeat(10 - filled);
+        const uptime = fmtUptime(await getUptimeMs());
+
+        const txt =
+`┏━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  🏓 *PONG!*
+┗━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+⚡ *SPEED*   ${ms} ms
+📶 *STATUS*  ${level[0]} ${level[1]}
+▕${bar}▏
+
+⏱️ *UPTIME*  ${uptime}
+💾 *RAM*     ${ramMB()} MB
+
+> ${config.botName || 'KLAUS XMD'}`;
+
+        // Turn the "Pinging..." message into the result; send a new one if editing isn't possible
+        try {
+          await sock.sendMessage(from, { text: txt, edit: sent.key });
+        } catch {
+          await reply(txt);
+        }
+        log.info(`[ping] ${ms}ms`);
+      } catch (e) {
+        log.error('[ping] FAILED: ' + e.message);
+        try { await reply(`❌ Ping error: ${e.message}`); } catch {}
+      }
     }
   },
 
