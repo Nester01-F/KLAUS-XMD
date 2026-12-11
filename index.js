@@ -79,18 +79,40 @@ function restoreCredsFromEnv(dir) {
 /* ---------- Load plugins ---------- */
 function loadPlugins() {
   const dir = path.join(__dirname, 'plugins');
+
+  // Rebuild from scratch so hot reload never leaves stale commands behind
+  plugins.clear();
+  aliasMap.clear();
+
   fs.readdirSync(dir).forEach(file => {
     if (!file.endsWith('.js')) return;
-    delete require.cache[require.resolve(path.join(dir, file))];
     try {
+      delete require.cache[require.resolve(path.join(dir, file))];
       const plugin = require(path.join(dir, file));
       const arr = Array.isArray(plugin) ? plugin : [plugin];
+      let count = 0;
       arr.forEach(p => {
         if (!p?.command) return;
-        plugins.set(p.command.toLowerCase(), p);
-        (Array.isArray(p.aliases) ? p.aliases : []).forEach(a => aliasMap.set(String(a).toLowerCase(), p));
+        const key = String(p.command).toLowerCase();
+        if (plugins.has(key)) {
+          logger.warn(`Duplicate command "${key}" in ${file} overrides an earlier plugin`);
+        }
+        p.__file = file;
+        plugins.set(key, p);
+        count++;
+        (Array.isArray(p.aliases) ? p.aliases : []).forEach(a => {
+          const ak = String(a).toLowerCase();
+          if (aliasMap.has(ak) && aliasMap.get(ak) !== p) {
+            logger.warn(`Duplicate alias "${ak}" in ${file} overrides an earlier plugin`);
+          }
+          aliasMap.set(ak, p);
+        });
       });
-      logger.info(`Loaded plugin: ${file}`);
+      if (count === 0) {
+        logger.warn(`Plugin ${file} exported no commands (needs { command, run } or an array of them)`);
+      } else {
+        logger.info(`Loaded plugin: ${file} (${count} commands)`);
+      }
     } catch (e) {
       logger.error(`Plugin ${file} failed: ${e.message}`);
     }
@@ -134,6 +156,54 @@ function startKeepAlive(sock) {
   });
 
   logger.info('Keep-alive started (ping 20s / presence 30s / health 5m)');
+}
+
+/* ---------- Forwarded look ---------- */
+// Makes every outgoing message show the "Forwarded" label.
+// config.forwarded = false        -> turn it off
+// config.forwardScore = 5         -> "Forwarded many times" (default 1 = "Forwarded")
+// config.forwardChannel = { jid: '120363...@newsletter', name: 'My Channel' }
+//                                 -> optional "Forwarded from channel" look
+function applyForwardedLook(sock) {
+  if (config.forwarded === false) {
+    logger.info('Forwarded look: disabled in config');
+    return;
+  }
+
+  const score = Number(config.forwardScore || 1);
+  const channel = config.forwardChannel && config.forwardChannel.jid ? config.forwardChannel : null;
+  const original = sock.sendMessage.bind(sock);
+
+  sock.sendMessage = (jid, content, options) => {
+    try {
+      const skip =
+        !content || typeof content !== 'object' ||
+        content.react || content.delete || content.edit || content.forward ||
+        content.disappearingMessagesInChat !== undefined ||
+        jid === 'status@broadcast';
+
+      if (!skip) {
+        const ctx = {
+          ...(content.contextInfo || {}),
+          isForwarded: true,
+          forwardingScore: score
+        };
+        if (channel) {
+          ctx.forwardedNewsletterMessageInfo = {
+            newsletterJid: channel.jid,
+            newsletterName: channel.name || config.botName || 'Bot',
+            serverMessageId: 1
+          };
+        }
+        content = { ...content, contextInfo: ctx };
+      }
+    } catch (e) {
+      logger.warn('Forwarded look skipped: ' + e.message);
+    }
+    return original(jid, content, options);
+  };
+
+  logger.info(`Forwarded look: ON (score ${score}${channel ? ', channel ' + channel.jid : ''})`);
 }
 
 /* ---------- Connection message ---------- */
@@ -235,10 +305,13 @@ async function startBot() {
     connectTimeoutMs: 60000
   });
 
+  // Must run before anything else uses sock.sendMessage
+  applyForwardedLook(sock);
+
   sock.ev.on('creds.update', saveCreds);
 
   /* ═══════════════════════════════════════════════════════════
-     ✅ INIT AUTOMATION — attaches all listeners
+     INIT AUTOMATION — attaches all listeners
      (status, calls, view-once, auto-bio, always-online)
      ═══════════════════════════════════════════════════════════ */
   try {
@@ -388,7 +461,7 @@ async function startBot() {
     const text = args.join(' ');
 
     const plugin = plugins.get(cmd) || aliasMap.get(cmd);
-    logger.info(`Command "${cmd}" from ${sender}${plugin ? '' : ' (no such command)'}`);
+    logger.info(`Command "${cmd}" from ${sender}${plugin ? ` [${plugin.__file || '?'}]` : ' (no such command)'}`);
     if (!plugin) return;
 
     const isOwner = config.owner.includes(sender.split('@')[0]);
@@ -428,9 +501,13 @@ loadDB();
 startBot();
 
 /* ---------- Hot reload ---------- */
+let reloadTimer = null;
 fs.watch(path.join(__dirname, 'plugins'), (evt, file) => {
   if (file && file.endsWith('.js')) {
-    logger.info(`Reloading ${file}`);
-    loadPlugins();
+    clearTimeout(reloadTimer); // editors fire several events per save
+    reloadTimer = setTimeout(() => {
+      logger.info(`Reloading plugins (${file} changed)`);
+      loadPlugins();
+    }, 300);
   }
 });
