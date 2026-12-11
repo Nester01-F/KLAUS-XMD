@@ -12,6 +12,11 @@
 //   - sharp         : reads ANIMATED stickers (needed for tovid/togif/round on
 //                     animated stickers, and toimg on animated stickers).
 //                     Everything else works without it.
+//
+// FIX NOTE: this file now exports an ARRAY of plugin objects
+// ({ command, aliases, category, run }) because that is the only shape
+// index.js's loadPlugins() registers. The old { commands: {...} } export was
+// silently skipped, so none of these commands existed.
 
 const C = require("../config");
 const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
@@ -29,6 +34,8 @@ let sharp = null;
 try { sharp = require("sharp"); } catch (_) {}
 
 const run = promisify(execFile);
+
+const BOT_NAME = C.botName || C.BOT_NAME || "Bot";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -117,14 +124,6 @@ function errText(e) {
   return t;
 }
 
-const guard = (fn) => async (s, m, a, c) => {
-  try {
-    await fn(s, m, a, c);
-  } catch (e) {
-    return c.reply(`❌ Failed: ${errText(e)}`);
-  }
-};
-
 // ---------------------------------------------------------------------------
 // Sticker metadata (pack name / author) via EXIF
 // ---------------------------------------------------------------------------
@@ -145,6 +144,7 @@ function buildExif(pack, author) {
   return exif;
 }
 
+let warnedWebpmux = false;
 async function withExif(webp, pack, author) {
   try {
     const WebP = require("node-webpmux");
@@ -152,8 +152,13 @@ async function withExif(webp, pack, author) {
     await img.load(webp);
     img.exif = buildExif(pack, author);
     return await img.save(null);
-  } catch (_) {
-    return webp; // node-webpmux missing or failed: send without metadata
+  } catch (e) {
+    // node-webpmux missing or failed: send without metadata, but say so in the console
+    if (!warnedWebpmux) {
+      warnedWebpmux = true;
+      console.log("[sticker] could not write pack/author (is node-webpmux installed? npm install node-webpmux): " + e.message);
+    }
+    return webp;
   }
 }
 
@@ -161,9 +166,9 @@ function getMeta(m, a) {
   const text = a.join(" ").trim();
   if (text) {
     const [p, au] = text.split("|").map((x) => x.trim());
-    return [p || C.BOT_NAME || "Bot", au || ""];
+    return [p || BOT_NAME, au || ""];
   }
-  return [C.STICKER_PACK || C.BOT_NAME || "Bot", C.STICKER_AUTHOR || m.pushName || ""];
+  return [C.STICKER_PACK || C.stickerPack || BOT_NAME, C.STICKER_AUTHOR || C.stickerAuthor || m.pushName || ""];
 }
 
 // ---------------------------------------------------------------------------
@@ -509,50 +514,65 @@ async function soundSticker(s, m, a, c) {
 }
 
 // ---------------------------------------------------------------------------
-// Command table
+// take: re-brand a sticker
 // ---------------------------------------------------------------------------
-const commands = {
-  sticker: guard((s, m, a, c) => stickerCmd(s, m, a, c, "fit")),
-  take: guard(async (s, m, a, c) => {
-    const src = getSource(m);
-    if (!src || src[0] !== "sticker") {
-      return c.reply("❌ Reply to a *sticker* with *.take*\nOptional: .take My Pack | Author");
-    }
+async function takeCmd(s, m, a, c) {
+  const src = getSource(m);
+  if (!src || src[0] !== "sticker") {
+    return c.reply("❌ Reply to a *sticker* with *.take*\nOptional: .take My Pack | Author");
+  }
 
-    // No text given: the sticker carries only the name of whoever ran .take
-    // (their WhatsApp name, or their number if they have no name set).
-    // With text, behave as before: .take pack | author
-    let pack, author;
-    if (a.join(" ").trim()) {
-      [pack, author] = getMeta(m, a);
-    } else {
-      const jid = m.key?.participant || m.key?.remoteJid || "";
-      pack = m.pushName || jid.split("@")[0].split(":")[0] || "Unknown";
-      author = "";
-    }
+  // No text given: the sticker carries only the name of whoever ran .take
+  // (their WhatsApp name, or their number if they have no name set).
+  // With text: .take pack | author
+  let pack, author;
+  if (a.join(" ").trim()) {
+    [pack, author] = getMeta(m, a);
+  } else {
+    const jid = m.key?.participant || m.key?.remoteJid || "";
+    pack = m.pushName || jid.split("@")[0].split(":")[0] || "Unknown";
+    author = "";
+  }
 
-    const raw = await download(src[1], "sticker");
-    const out = await withExif(raw, pack, author);
-    await s.sendMessage(c.from, { sticker: out }, { quoted: m });
-  }),
-  crop: guard((s, m, a, c) => stickerCmd(s, m, a, c, "crop")),
-  round: guard((s, m, a, c) => stickerCmd(s, m, a, c, "round")),
-  toimg: guard(toImage),
-  tovid: guard((s, m, a, c) => toVideo(s, m, a, c, false)),
-  togif: guard((s, m, a, c) => toVideo(s, m, a, c, true)),
-  addaudio: guard(addAudio),
-  ss: guard(soundSticker),
-};
+  const raw = await download(src[1], "sticker");
+  const out = await withExif(raw, pack, author);
+  await s.sendMessage(c.from, { sticker: out }, { quoted: m });
+}
 
-// aliases
-commands.s = commands.sticker;
-commands.wm = commands.take;
-commands.circle = commands.round;
-commands.tomp4 = commands.tovid;
-commands.soundsticker = commands.ss;
-commands.audiosticker = commands.ss;
+// ---------------------------------------------------------------------------
+// Plugin table (the format index.js loadPlugins() understands)
+// ---------------------------------------------------------------------------
+function plugin(command, aliases, description, fn) {
+  return {
+    command,
+    aliases,
+    description,
+    category: "sticker",
+    async run(ctx) {
+      const log = ctx.logger || console;
+      log.info(`[sticker] .${command} running`);
+      const c = { reply: ctx.reply, from: ctx.from };
+      try {
+        await fn(ctx.sock, ctx.msg, ctx.args || [], c);
+      } catch (e) {
+        log.error(`[sticker] .${command} FAILED: ${e.message}`);
+        try { await ctx.reply(`❌ Failed: ${errText(e)}`); } catch (_) {}
+      }
+    },
+  };
+}
 
-module.exports = {
-  commands,
-  __internals: { installSoundPatch, rememberSound, makeSoundWebp, makeOpus, probeSeconds, soundMap },
-};
+const plugins = [
+  plugin("sticker", ["s"], "Image/video to sticker", (s, m, a, c) => stickerCmd(s, m, a, c, "fit")),
+  plugin("take", ["wm"], "Change a sticker's pack/author", takeCmd),
+  plugin("crop", [], "Cropped (filled) sticker", (s, m, a, c) => stickerCmd(s, m, a, c, "crop")),
+  plugin("round", ["circle"], "Round sticker", (s, m, a, c) => stickerCmd(s, m, a, c, "round")),
+  plugin("toimg", [], "Sticker to image", toImage),
+  plugin("tovid", ["tomp4"], "Animated sticker to video", (s, m, a, c) => toVideo(s, m, a, c, false)),
+  plugin("togif", [], "Animated sticker to gif", (s, m, a, c) => toVideo(s, m, a, c, true)),
+  plugin("addaudio", [], "Add audio to image/video", addAudio),
+  plugin("ss", ["soundsticker", "audiosticker"], "WhatsApp sound sticker", soundSticker),
+];
+
+module.exports = plugins;
+module.exports.__internals = { installSoundPatch, rememberSound, makeSoundWebp, makeOpus, probeSeconds, soundMap };
