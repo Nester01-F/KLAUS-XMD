@@ -17,11 +17,11 @@ module.exports = {
 
   // 🖼️ Images (as requested)
   images: {
-    banner:    'https://files.catbox.moe/t01dvk.jpg',      // README / repo
-    alive:     'https://files.catbox.moe/maj8xu.jpg',  // ALIVE + avatar
-    menu:      'https://files.catbox.moe/lusgnl.jpg',  // MENU header
-    commands:  'https://files.catbox.moe/0tcgcw.jpg',  // COMMANDS list
-    dev:       'https://files.catbox.moe/ndm2q0.jpg'   // DEV / owner card
+    banner:    'https://files.catbox.moe/vq3lrp.jpg',      // README / repo
+    alive:     'https://files.catbox.moe/215u5v.jpg',  // ALIVE + avatar
+    menu:      'https://files.catbox.moe/uzowpu.jpg',  // MENU header
+    commands:  'https://files.catbox.moe/vq3lrp.jpg',  // COMMANDS list
+    dev:       'https://files.catbox.moe/uzowpu.jpg'   // DEV / owner card
   },
 
   // Feature toggles
