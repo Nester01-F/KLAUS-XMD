@@ -29,26 +29,6 @@ const IMAGES = {
   ]
 };
 
-/* ═══════════════ FONTS ═══════════════ */
-const FONTS = {
-  sans:    { up: 0x1d5d4, lo: 0x1d5ee },
-  fraktur: { up: 0x1d56c, lo: 0x1d586 },
-  script:  { up: 0x1d4d0, lo: 0x1d4ea }
-};
-
-const font = (name) => (text) =>
-  String(text).replace(/[A-Za-z0-9]/g, (c) => {
-    const x = c.charCodeAt(0);
-    const f = FONTS[name] || FONTS.sans;
-    if (x >= 65 && x <= 90) return String.fromCodePoint(f.up + x - 65);
-    if (x >= 97 && x <= 122) return String.fromCodePoint(f.lo + x - 97);
-    return String.fromCodePoint(0x1d7ec + x - 48);
-  });
-
-const bold = font('sans');
-const fraktur = font('fraktur');
-const script = font('script');
-
 /* ═══════════════ HELPERS ═══════════════ */
 function fmtUptime(ms) {
   const s = Math.floor(ms / 1000);
@@ -92,14 +72,14 @@ function getTimeInfo() {
 function greeting(name) {
   const h = Number(new Date().toLocaleString('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' }));
   const [emoji, word] =
-    h < 5 ? ['🌙', 'Good night'] :
-    h < 12 ? ['🌅', 'Good morning'] :
-    h < 17 ? ['☀️', 'Good afternoon'] :
-    h < 21 ? ['🌆', 'Good evening'] : ['🌙', 'Good night'];
-  return `${emoji} ${word}, ${name}!`;
+    h < 5 ? ['🌙', 'GOOD NIGHT'] :
+    h < 12 ? ['🌅', 'GOOD MORNING'] :
+    h < 17 ? ['☀️', 'GOOD AFTERNOON'] :
+    h < 21 ? ['🌆', 'GOOD EVENING'] : ['🌙', 'GOOD NIGHT'];
+  return `${emoji} ${word}, ${name}`;
 }
 
-async function fetchFirst(sources, t = 8000) {
+async function fetchFirst(sources, t = 5000) {
   for (const src of sources) {
     try {
       if (!/^https?:/i.test(src)) {
@@ -116,46 +96,45 @@ async function fetchFirst(sources, t = 8000) {
       if (!r.ok) continue;
       const b = Buffer.from(await r.arrayBuffer());
       if (b.length > 1000) return b;
-    } catch (e) {
-      console.warn(`[ui] ${src}: ${e.message}`);
-    }
+    } catch {}
   }
   return null;
 }
 
 async function send(sock, from, key, caption, withGroupButton = false) {
-  const buf = await fetchFirst(IMAGES[key] || []);
+  let buf = null;
+  try { buf = await fetchFirst(IMAGES[key] || []); } catch {}
 
-  const contextInfo = withGroupButton ? {
-    externalAdReply: {
-      title: '📢 Join KLAUS XMD Community',
-      body: 'Tap to open the WhatsApp group',
-      sourceUrl: GROUP_LINK,
-      mediaType: 1,
-      renderLargerThumbnail: false
-    }
-  } : undefined;
-
-  if (buf) {
+  if (buf && withGroupButton) {
     try {
       await sock.sendMessage(from, {
         image: buf,
         caption,
-        ...(contextInfo ? { contextInfo } : {})
+        contextInfo: {
+          externalAdReply: {
+            title: 'JOIN KLAUS XMD',
+            body: 'Tap to open group',
+            sourceUrl: GROUP_LINK,
+            mediaType: 1
+          }
+        }
       });
       return;
-    } catch (e) {
-      console.warn('[ui] image with context failed:', e.message);
-      try {
-        await sock.sendMessage(from, { image: buf, caption });
-        return;
-      } catch (e2) {
-        console.warn('[ui] image plain failed:', e2.message);
-      }
-    }
+    } catch {}
   }
 
-  await sock.sendMessage(from, { text: caption });
+  if (buf) {
+    try {
+      await sock.sendMessage(from, { image: buf, caption });
+      return;
+    } catch {}
+  }
+
+  try {
+    await sock.sendMessage(from, { text: caption });
+  } catch (e) {
+    console.error('[ui] text failed:', e.message);
+  }
 }
 
 /* ═══════════════ CATEGORIES ═══════════════ */
@@ -173,488 +152,517 @@ const CATS = {
 const catInfo = (c) => CATS[c] || ['📦', c.toUpperCase()];
 
 /* ═══════════════════════════════════════════════════════════════
-   🎨 17 THEME RENDERERS
+   THEME RENDERERS
    ═══════════════════════════════════════════════════════════════ */
 
-/* ─────── 🎄 CHRISTMAS ─────── */
 function renderChristmas(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, cats, sorted, pushName } = ctx;
   const hour = Number(new Date().toLocaleString('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' }));
   const greetLine =
-    hour < 5  ? '🌙 Silent night, warrior.' :
-    hour < 12 ? '🎄 Merry Christmas morning!' :
-    hour < 17 ? '🎁 Festive afternoon!' :
-    hour < 21 ? '⭐ Christmas evening!' : '🌟 Cozy Christmas night!';
+    hour < 5  ? 'SILENT NIGHT, WARRIOR' :
+    hour < 12 ? 'MERRY CHRISTMAS MORNING' :
+    hour < 17 ? 'FESTIVE AFTERNOON' :
+    hour < 21 ? 'CHRISTMAS EVENING' : 'COZY CHRISTMAS NIGHT';
 
   let out = '';
   out += `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄\n`;
-  out += `   ⭐ *${botName}* ⭐\n`;
-  out += `   🎁 Christmas Edition 🎁\n`;
+  out += `      ⭐ *${botName.toUpperCase()}* ⭐\n`;
+  out += `         🎁 CHRISTMAS EDITION 🎁\n`;
   out += `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄\n\n`;
-  out += `${greetLine}\n`;
-  out += `_Ho ho ho, ${pushName || 'friend'}!_\n\n`;
-  out += `🔔 *SYSTEM*\n`;
-  out += `   👑 Owner  · ${ownerName}\n`;
-  out += `   ⚙️ Prefix · \`${prefix}\`\n`;
-  out += `   ⏱️ Uptime · ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `   💾 RAM    · ${getMem()}\n`;
-  out += `   🔌 Cmds   · ${plugins.size}\n`;
-  out += `   🕒 Time   · ${time} · ${day}\n\n`;
-  out += `🧦 *YOUR STOCKING*\n`;
-  out += `   🏅 Rank  · ${userRank(myCmds)}\n`;
-  out += `   📈 Used  · ${myCmds} commands\n`;
-  out += `   📶 Level · ${levelBar(myCmds)}\n\n`;
+  out += `➤ ${greetLine}\n`;
+  out += `➤ HO HO HO, ${(pushName || 'FRIEND').toUpperCase()}!\n\n`;
+  out += `🔔 ═══ SYSTEM ═══\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time} · ${day.toUpperCase()}\n\n`;
+  out += `🧦 ═══ YOUR STOCKING ═══\n`;
+  out += `➤ RANK     ${userRank(myCmds)}\n`;
+  out += `➤ USED     ${myCmds} COMMANDS\n`;
+  out += `➤ LEVEL    ${levelBar(myCmds)}\n\n`;
   out += `🎁━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎁\n\n`;
+
   for (const cat of sorted) {
     const [emoji, label] = catInfo(cat);
     const cmds = cats[cat].sort();
-    out += `🎄 ${emoji} *${label}* 🎄 _(${cmds.length})_\n`;
-    for (const c of cmds) out += `   ⭐ \`${prefix}${c}\`\n`;
+    out += `🎄 ${emoji} ═══ ${label.toUpperCase()} ═══ 🎄 _(${cmds.length})_\n`;
+    for (const c of cmds) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
+
   out += `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄\n`;
-  out += `💡 \`${prefix}menu <cat>\` — details\n`;
-  out += `🎨 \`${prefix}menustyle\` — change look\n`;
-  out += `🎁 ${GROUP_LINK}\n`;
+  out += `➤ ${prefix}MENU <CAT> — DETAILS\n`;
+  out += `➤ ${prefix}MENUSTYLE — CHANGE LOOK\n`;
+  out += `➤ ${GROUP_LINK}\n`;
   out += `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄\n\n`;
-  out += `_🎅 Merry Christmas · ${botName} · ${ownerName}_`;
+  out += `🎅 MERRY CHRISTMAS · ${botName.toUpperCase()} · ${ownerName.toUpperCase()}`;
   return out;
 }
 
-/* ─────── ❄️ SNOW ─────── */
 function renderSnow(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, cats, sorted, pushName } = ctx;
   let out = '';
   out += `❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️\n`;
-  out += `   ❄️ *${botName}* ❄️\n`;
-  out += `   ⛄ Winter Edition\n`;
+  out += `      ❄️ *${botName.toUpperCase()}* ❄️\n`;
+  out += `         ⛄ WINTER EDITION\n`;
   out += `❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️ ⋆ ❄️\n\n`;
-  out += `${greeting(pushName)}\n`;
-  out += `_Let it snow, let it snow!_\n\n`;
-  out += `❄️ *SYSTEM*\n`;
-  out += `   ⛄ Owner    · ${ownerName}\n`;
-  out += `   ⚙️ Prefix   · \`${prefix}\`\n`;
-  out += `   ⏱️ Uptime   · ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `   💾 RAM      · ${getMem()}\n`;
-  out += `   🔌 Commands · ${plugins.size}\n`;
-  out += `   🕒 Time     · ${time} · ${day}\n\n`;
-  out += `⛄ *YOUR PROFILE*\n`;
-  out += `   🏅 Rank  · ${userRank(myCmds)}\n`;
-  out += `   📈 Used  · ${myCmds} commands\n`;
-  out += `   📶 Level · ${levelBar(myCmds)}\n\n`;
+  out += `➤ ${greeting(pushName)}\n`;
+  out += `➤ LET IT SNOW, LET IT SNOW!\n\n`;
+  out += `❄️ ═══ SYSTEM ═══\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time} · ${day.toUpperCase()}\n\n`;
+  out += `⛄ ═══ YOUR PROFILE ═══\n`;
+  out += `➤ RANK     ${userRank(myCmds)}\n`;
+  out += `➤ USED     ${myCmds} COMMANDS\n`;
+  out += `➤ LEVEL    ${levelBar(myCmds)}\n\n`;
   out += `❄️━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━❄️\n\n`;
+
   for (const cat of sorted) {
     const [emoji, label] = catInfo(cat);
     const cmds = cats[cat].sort();
-    out += `❄️ ${emoji} *${label}* _(${cmds.length})_\n`;
-    for (const c of cmds) out += `   ❅ \`${prefix}${c}\`\n`;
+    out += `❄️ ${emoji} ═══ ${label.toUpperCase()} ═══ _(${cmds.length})_\n`;
+    for (const c of cmds) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
+
   out += `❄️━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━❄️\n`;
-  out += `💡 \`${prefix}menu <cat>\`\n`;
-  out += `🎨 \`${prefix}menustyle\`\n`;
-  out += `🎁 ${GROUP_LINK}\n`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}\n`;
   out += `❄️━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━❄️\n\n`;
-  out += `_❄️ Stay frosty · ${botName}_`;
+  out += `❄️ STAY FROSTY · ${botName.toUpperCase()}`;
   return out;
 }
 
-/* ─────── 🍎 APPLE ─────── */
 function renderApple(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, date, cats, sorted, pushName } = ctx;
   const sections = [];
-  sections.push(`⚡ ${bold(botName)}\n\n${greeting(pushName)}\n_Think different._\n\n👤 *${ownerName}*  ·  ⚙️ \`${prefix}\`  ·  🌐 Public\n⏱️ ${fmtUptime(Date.now() - db.stats.startedAt)}  ·  💾 ${getMem()}  ·  🔌 ${plugins.size} commands\n🕒 ${time} ${day} ${date}`);
-  sections.push(`📊 *YOUR PROFILE*\n🏅 Rank · *${userRank(myCmds)}*\n📈 Used · *${myCmds} commands*\n📶 Level · ${levelBar(myCmds)}`);
+  sections.push(
+`⚡ *${botName.toUpperCase()}*\n\n` +
+`➤ ${greeting(pushName)}\n` +
+`➤ THINK DIFFERENT\n\n` +
+`➤ OWNER    *${ownerName.toUpperCase()}*\n` +
+`➤ PREFIX   ${prefix}\n` +
+`➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n` +
+`➤ RAM      ${getMem()}\n` +
+`➤ CMDS     ${plugins.size}\n` +
+`➤ TIME     ${time} · ${day.toUpperCase()} · ${date}`
+  );
+  sections.push(
+`📊 ═══ YOUR PROFILE ═══\n` +
+`➤ RANK     *${userRank(myCmds)}*\n` +
+`➤ USED     *${myCmds}* COMMANDS\n` +
+`➤ LEVEL    ${levelBar(myCmds)}`
+  );
   for (const cat of sorted) {
     const [emoji, label] = catInfo(cat);
     const cmds = cats[cat].sort();
-    sections.push(`${emoji} *${label}* · ${cmds.length}\n${cmds.map(c => `  · \`${prefix}${c}\``).join('\n')}`);
+    sections.push(
+`${emoji} ═══ ${label.toUpperCase()} ═══ · ${cmds.length}\n` +
+cmds.map(c => `➤ ${prefix}${c.toUpperCase()}`).join('\n')
+    );
   }
-  sections.push(`💡 \`${prefix}menu <cat>\` for details\n🎨 \`${prefix}menustyle\` to change look\n📢 ${GROUP_LINK}`);
+  sections.push(
+`💡 ${prefix}MENU <CAT> — DETAILS\n` +
+`🎨 ${prefix}MENUSTYLE — CHANGE LOOK\n` +
+`📢 ${GROUP_LINK}`
+  );
   return sections.join('\n\n');
 }
 
-/* ─────── 🖤 MONO ─────── */
 function renderMono(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, date, cats, sorted } = ctx;
   let out = '';
   out += `██████████████████████████████████████\n`;
-  out += `  ${botName.toUpperCase()}\n`;
+  out += `   ${botName.toUpperCase()}\n`;
   out += `██████████████████████████████████████\n\n`;
-  out += `${ownerName}\n`;
-  out += `Prefix ${prefix}  ·  Public\n`;
-  out += `Uptime ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `RAM ${getMem()}  ·  ${plugins.size} cmds\n`;
-  out += `${time}  ${day}  ${date}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time} · ${day.toUpperCase()} · ${date}\n\n`;
   out += `──────────────────────────────────────\n`;
-  out += `  ${userRank(myCmds)}  ·  ${myCmds} used\n`;
-  out += `  ${levelBar(myCmds)}\n`;
+  out += `➤ ${userRank(myCmds)} · ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n`;
   out += `──────────────────────────────────────\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `${label.toUpperCase()}  ▸  ${cats[cat].length}\n`;
-    for (const c of cats[cat].sort()) out += `  ▸ ${prefix}${c}\n`;
+    out += `═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `▸ ${prefix}menu <cat>  ─  details\n`;
-  out += `▸ ${prefix}menustyle  ─  change look\n`;
-  out += `▸ ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT> — DETAILS\n`;
+  out += `➤ ${prefix}MENUSTYLE — CHANGE LOOK\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── ☕ COFFEE ─────── */
 function renderCoffee(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, date, cats, sorted, pushName } = ctx;
   let out = '';
   out += `☕ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
-  out += `  ${botName}\n`;
-  out += `  ☕  brewed fresh\n`;
+  out += `  ☕ ${botName.toUpperCase()}\n`;
+  out += `  ☕ BREWED FRESH\n`;
   out += `☕ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
-  out += `${greeting(pushName)}\n`;
-  out += `_Slow mornings, warm coffee._\n\n`;
-  out += `👑 ${ownerName}\n`;
-  out += `⚙️ prefix ${prefix}\n`;
-  out += `⏱️ ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `💾 ${getMem()}\n`;
-  out += `🔌 ${plugins.size} commands\n`;
-  out += `🕒 ${time} · ${day} · ${date}\n\n`;
-  out += `🏅 ${userRank(myCmds)} · ${myCmds} used\n`;
-  out += `${levelBar(myCmds)}\n\n`;
+  out += `➤ ${greeting(pushName)}\n`;
+  out += `➤ SLOW MORNINGS, WARM COFFEE\n\n`;
+  out += `☕ ═══ SYSTEM ═══\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time} · ${day.toUpperCase()} · ${date}\n\n`;
+  out += `➤ ${userRank(myCmds)} · ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `┌─ ☕ ${label}\n`;
-    for (const c of cats[cat].sort()) out += `│ → ${prefix}${c}\n`;
+    out += `┌─ ☕ ${label.toUpperCase()}\n`;
+    for (const c of cats[cat].sort()) out += `│ ➤ ${prefix}${c.toUpperCase()}\n`;
     out += `└─────────────────────\n\n`;
   }
-  out += `☕ ${prefix}menu <cat>  ─  details\n`;
-  out += `☕ ${prefix}menustyle  ─  change look\n`;
+  out += `☕ ${prefix}MENU <CAT> — DETAILS\n`;
+  out += `☕ ${prefix}MENUSTYLE — CHANGE LOOK\n`;
   out += `☕ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── ⭐ STARFIELD ─────── */
 function renderStarfield(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted, pushName } = ctx;
   let out = '';
   out += `✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦\n`;
-  out += `  ⋆ ${fraktur(botName)} ⋆\n`;
+  out += `  ⋆ *${botName.toUpperCase()}* ⋆\n`;
   out += `✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦ ⋆ ｡ ˚ ✦\n\n`;
-  out += `${greeting(pushName)}\n`;
-  out += `_Written in the stars._\n\n`;
-  out += `✦ ${ownerName}  ·  ${prefix}\n`;
-  out += `✦ ${fmtUptime(Date.now() - db.stats.startedAt)}  ·  ${getMem()}\n`;
-  out += `✦ ${plugins.size} commands  ·  ${time}\n\n`;
-  out += `✦ Rank: ${userRank(myCmds)}  ·  ${myCmds} used\n`;
-  out += `✦ ${levelBar(myCmds)}\n\n`;
+  out += `➤ ${greeting(pushName)}\n`;
+  out += `➤ WRITTEN IN THE STARS\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
+  out += `➤ RANK     ${userRank(myCmds)}\n`;
+  out += `➤ USED     ${myCmds}\n`;
+  out += `➤ LEVEL    ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `✦ ⋆ ${label} ⋆ ${cats[cat].length}\n`;
-    for (const c of cats[cat].sort()) out += `  ⋆ ${prefix}${c}\n`;
+    out += `✦ ═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `✦ ${prefix}menu <cat>\n`;
-  out += `✦ ${prefix}menustyle\n`;
-  out += `✦ ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 🎧 Y2K ─────── */
 function renderY2K(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ\n`;
-  out += `  ${script(botName)}\n`;
+  out += `  ☆ *${botName.toUpperCase()}* ☆\n`;
   out += `☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ☆ﾟ.*･｡ﾟ\n\n`;
-  out += `☆ ${ownerName}\n`;
-  out += `☆ ${prefix}  ·  ${plugins.size} cmds\n`;
-  out += `☆ ${fmtUptime(Date.now() - db.stats.startedAt)}  ·  ${time}\n\n`;
-  out += `☆ ${userRank(myCmds)}  ·  ${myCmds} used\n`;
-  out += `☆ ${levelBar(myCmds)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
+  out += `➤ ${userRank(myCmds)} · ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `☆ ${label}  (${cats[cat].length})\n`;
-    for (const c of cats[cat].sort()) out += `  ☆ ${prefix}${c}\n`;
+    out += `☆ ═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `☆ ${prefix}menu <cat>\n`;
-  out += `☆ ${prefix}menustyle\n`;
-  out += `☆ ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 🚀 SPACEX ─────── */
 function renderSpaceX(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `╾━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╼\n`;
-  out += `    ${bold(botName)}\n`;
-  out += `    🚀  launch ready\n`;
+  out += `    🚀 ${botName.toUpperCase()}\n`;
+  out += `    🚀 LAUNCH READY\n`;
   out += `╾━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╼\n\n`;
-  out += `${ownerName}\n`;
-  out += `prefix ${prefix}  ·  public\n`;
-  out += `uptime ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `ram ${getMem()}\n`;
-  out += `${plugins.size} commands\n`;
-  out += `${time}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
   out += `═══ PROFILE ═══\n`;
-  out += `${userRank(myCmds)}\n`;
-  out += `${myCmds} used\n`;
-  out += `${levelBar(myCmds)}\n\n`;
+  out += `➤ ${userRank(myCmds)}\n`;
+  out += `➤ ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `▌${label} (${cats[cat].length})\n`;
-    for (const c of cats[cat].sort()) out += `▌ » ${prefix}${c}\n`;
+    out += `═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `${prefix}menu <cat>  ─  details\n`;
-  out += `${prefix}menustyle  ─  change\n`;
-  out += GROUP_LINK;
+  out += `➤ ${prefix}MENU <CAT> — DETAILS\n`;
+  out += `➤ ${prefix}MENUSTYLE — CHANGE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 🕹️ ARCADE ─────── */
 function renderArcade(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `▶ ●●●●●●●●●●●●●●●●●●●●●●●●●●●●\n`;
-  out += `  🕹️  ${bold(botName)}\n`;
-  out += `  ▶  INSERT COIN\n`;
+  out += `   🕹️ ${botName.toUpperCase()}\n`;
+  out += `   ▶ INSERT COIN\n`;
   out += `▶ ●●●●●●●●●●●●●●●●●●●●●●●●●●●●\n\n`;
-  out += `${ownerName}\n`;
-  out += `prefix ${prefix}\n`;
-  out += `uptime ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `ram ${getMem()}\n`;
-  out += `${plugins.size} cmds\n`;
-  out += `${time}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
   out += `▶ HIGH SCORE\n`;
-  out += `▶ ${userRank(myCmds)}\n`;
-  out += `▶ ${myCmds} used\n`;
-  out += `▶ ${levelBar(myCmds)}\n\n`;
+  out += `➤ ${userRank(myCmds)}\n`;
+  out += `➤ ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `▶ ${label} (${cats[cat].length})\n`;
-    for (const c of cats[cat].sort()) out += `  ▶ ${prefix}${c}\n`;
+    out += `▶ ═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `▶ ${prefix}menu <cat>\n`;
-  out += `▶ ${prefix}menustyle\n`;
-  out += `▶ ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 🍃 BAMBOO ─────── */
 function renderBamboo(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
-  out += `\n  ${botName}\n`;
+  out += `\n  🍃 ${botName.toUpperCase()}\n`;
   out += `  ───────────────\n\n`;
-  out += `  ${ownerName}\n`;
-  out += `  prefix ${prefix}\n`;
-  out += `  ${plugins.size} commands\n`;
-  out += `  ${time}\n\n`;
-  out += `  ${userRank(myCmds)}  ·  ${myCmds} used\n`;
-  out += `  ${levelBar(myCmds)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
+  out += `➤ ${userRank(myCmds)} · ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `  ${label}\n`;
-    for (const c of cats[cat].sort()) out += `    · ${prefix}${c}\n`;
+    out += `  ═══ ${label.toUpperCase()} ═══\n`;
+    for (const c of cats[cat].sort()) out += `    ➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `  ${prefix}menu <cat>\n`;
-  out += `  ${prefix}menustyle\n`;
-  out += `  ${GROUP_LINK}`;
+  out += `  ➤ ${prefix}MENU <CAT>\n`;
+  out += `  ➤ ${prefix}MENUSTYLE\n`;
+  out += `  ➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 🌈 SYNTHWAVE ─────── */
 function renderSynthwave(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼\n`;
-  out += `  ${fraktur(botName)}\n`;
-  out += `  🌈  synthwave\n`;
+  out += `   🌈 ${botName.toUpperCase()}\n`;
+  out += `   🌈 SYNTHWAVE\n`;
   out += `▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼▲▼\n\n`;
-  out += `▲ ${ownerName}\n`;
-  out += `▼ prefix ${prefix}\n`;
-  out += `▲ uptime ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `▼ ram ${getMem()}\n`;
-  out += `▲ ${plugins.size} cmds\n`;
-  out += `▼ ${time}\n\n`;
-  out += `◆ ${userRank(myCmds)}\n`;
-  out += `◆ ${myCmds} used\n`;
-  out += `◆ ${levelBar(myCmds)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
+  out += `➤ ${userRank(myCmds)}\n`;
+  out += `➤ ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `▲ ${label} (${cats[cat].length})\n`;
-    for (const c of cats[cat].sort()) out += `  ▼ ${prefix}${c}\n`;
+    out += `▲ ═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `▲ ${prefix}menu <cat>\n`;
-  out += `▼ ${prefix}menustyle\n`;
-  out += `▲ ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 📓 NOTEBOOK ─────── */
 function renderNotebook(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `📓 ────────────────────────\n`;
-  out += `  ${botName}\n`;
-  out += `  ${time}\n`;
+  out += `  📓 ${botName.toUpperCase()}\n`;
+  out += `  📓 ${time}\n`;
   out += `─────────────────────────────\n\n`;
-  out += `👤 ${ownerName}\n`;
-  out += `⚙️ prefix ${prefix}\n`;
-  out += `🔌 ${plugins.size} commands\n`;
-  out += `⏱️ ${fmtUptime(Date.now() - db.stats.startedAt)}\n\n`;
-  out += `🏅 ${userRank(myCmds)} · ${myCmds} used\n`;
-  out += `${levelBar(myCmds)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n\n`;
+  out += `➤ ${userRank(myCmds)} · ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `┌─ ${label}\n`;
-    for (const c of cats[cat].sort()) out += `│ ✎ ${prefix}${c}\n`;
+    out += `┌─ 📓 ${label.toUpperCase()}\n`;
+    for (const c of cats[cat].sort()) out += `│ ➤ ${prefix}${c.toUpperCase()}\n`;
     out += `└──────────────────\n\n`;
   }
-  out += `${prefix}menu <cat>\n`;
-  out += `${prefix}menustyle\n`;
-  out += GROUP_LINK;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 🌿 NATURE ─────── */
 function renderNature(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `🌿 ━━━━━━━━━━━━━━━━━━━━━━ 🌿\n`;
-  out += `  ${botName}\n`;
-  out += `  🍃  fresh\n`;
+  out += `   🍃 ${botName.toUpperCase()}\n`;
+  out += `   🍃 FRESH\n`;
   out += `🌿 ━━━━━━━━━━━━━━━━━━━━━━ 🌿\n\n`;
-  out += `🌿 ${ownerName}\n`;
-  out += `🍃 prefix ${prefix}\n`;
-  out += `🌿 ${plugins.size} cmds\n`;
-  out += `🍃 ${time}\n\n`;
-  out += `🌿 ${userRank(myCmds)} · ${myCmds} used\n`;
-  out += `🌿 ${levelBar(myCmds)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
+  out += `➤ ${userRank(myCmds)} · ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `🌿 ${label}\n`;
-    for (const c of cats[cat].sort()) out += `  ❦ ${prefix}${c}\n`;
+    out += `🌿 ═══ ${label.toUpperCase()} ═══\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `🌿 ${prefix}menu <cat>\n`;
-  out += `🍃 ${prefix}menustyle\n`;
-  out += `🌿 ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 🍭 PASTEL ─────── */
 function renderPastel(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `♡ ━━━━━━━━━━━━━━━━━━━━━━ ♡\n`;
-  out += `  ${botName}\n`;
-  out += `  ♡  kawaii\n`;
+  out += `   🍭 ${botName.toUpperCase()}\n`;
+  out += `   🍭 KAWAII\n`;
   out += `♡ ━━━━━━━━━━━━━━━━━━━━━━ ♡\n\n`;
-  out += `♡ ${ownerName}\n`;
-  out += `♡ prefix ${prefix}\n`;
-  out += `♡ ${plugins.size} cmds\n`;
-  out += `♡ ${time}\n\n`;
-  out += `♡ ${userRank(myCmds)}\n`;
-  out += `♡ ${myCmds} used\n`;
-  out += `♡ ${levelBar(myCmds)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
+  out += `➤ ${userRank(myCmds)}\n`;
+  out += `➤ ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `♡ ${label} (${cats[cat].length})\n`;
-    for (const c of cats[cat].sort()) out += `  ♡ ${prefix}${c}\n`;
+    out += `♡ ═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `♡ ${prefix}menu <cat>\n`;
-  out += `♡ ${prefix}menustyle\n`;
-  out += `♡ ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── ■ BAUHAUS ─────── */
 function renderBauhaus(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `■◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼■\n`;
-  out += `  ${bold(botName)}\n`;
-  out += `  ◼  form\n`;
+  out += `   ■ ${botName.toUpperCase()}\n`;
+  out += `   ■ FORM\n`;
   out += `■◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼■\n\n`;
-  out += `▪ ${ownerName}\n`;
-  out += `▪ ${prefix}  ·  ${plugins.size} cmds\n`;
-  out += `▪ ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `▪ ${time}\n\n`;
-  out += `■ ${userRank(myCmds)}\n`;
-  out += `■ ${myCmds} used\n`;
-  out += `■ ${levelBar(myCmds)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
+  out += `➤ ${userRank(myCmds)}\n`;
+  out += `➤ ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `■ ${label} (${cats[cat].length})\n`;
-    for (const c of cats[cat].sort()) out += `  ▸ ${prefix}${c}\n`;
+    out += `■ ═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `▪ ${prefix}menu <cat>\n`;
-  out += `▪ ${prefix}menustyle\n`;
-  out += `▪ ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 📰 NEWSPAPER ─────── */
 function renderNewspaper(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, day, date, cats, sorted } = ctx;
   let out = '';
   out += `═══════════════════════════════════\n`;
-  out += `  ${bold(botName)}\n`;
-  out += `  ${day}, ${date}\n`;
+  out += `  📰 ${botName.toUpperCase()}\n`;
+  out += `  ${day.toUpperCase()}, ${date}\n`;
   out += `═══════════════════════════════════\n\n`;
   out += `📰 EDITION ${time}\n\n`;
-  out += `Owner: ${ownerName}\n`;
-  out += `Prefix: ${prefix}\n`;
-  out += `Commands: ${plugins.size}\n`;
-  out += `Uptime: ${fmtUptime(Date.now() - db.stats.startedAt)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n\n`;
   out += `───────────────────────────────\n`;
-  out += `YOUR STATS\n`;
+  out += `📰 YOUR STATS\n`;
   out += `───────────────────────────────\n`;
-  out += `${userRank(myCmds)} · ${myCmds} used\n`;
-  out += `${levelBar(myCmds)}\n\n`;
+  out += `➤ ${userRank(myCmds)} · ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `▸ ${label}  (${cats[cat].length})\n`;
-    for (const c of cats[cat].sort()) out += `   ${prefix}${c}\n`;
+    out += `═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
   out += `───────────────────────────────\n`;
-  out += `${prefix}menu <cat>  ─  details\n`;
-  out += `${prefix}menustyle  ─  change\n`;
-  out += GROUP_LINK;
+  out += `➤ ${prefix}MENU <CAT> — DETAILS\n`;
+  out += `➤ ${prefix}MENUSTYLE — CHANGE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
-/* ─────── 🌊 OCEAN ─────── */
 function renderOcean(ctx) {
   const { botName, ownerName, prefix, plugins, db, myCmds, time, cats, sorted } = ctx;
   let out = '';
   out += `🌊 ≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈ 🌊\n`;
-  out += `  ${botName}\n`;
-  out += `  ~  calm\n`;
+  out += `   🌊 ${botName.toUpperCase()}\n`;
+  out += `   🌊 CALM\n`;
   out += `🌊 ≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈ 🌊\n\n`;
-  out += `~ ${ownerName}\n`;
-  out += `~ ${prefix}  ·  ${plugins.size} cmds\n`;
-  out += `~ ${fmtUptime(Date.now() - db.stats.startedAt)}\n`;
-  out += `~ ${time}\n\n`;
-  out += `≈ ${userRank(myCmds)}  ·  ${myCmds} used\n`;
-  out += `≈ ${levelBar(myCmds)}\n\n`;
+  out += `➤ OWNER    ${ownerName.toUpperCase()}\n`;
+  out += `➤ PREFIX   ${prefix}\n`;
+  out += `➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}\n`;
+  out += `➤ RAM      ${getMem()}\n`;
+  out += `➤ CMDS     ${plugins.size}\n`;
+  out += `➤ TIME     ${time}\n\n`;
+  out += `➤ ${userRank(myCmds)} · ${myCmds} USED\n`;
+  out += `➤ ${levelBar(myCmds)}\n\n`;
   for (const cat of sorted) {
     const [, label] = catInfo(cat);
-    out += `~ ${label} (${cats[cat].length})\n`;
-    for (const c of cats[cat].sort()) out += `  ~ ${prefix}${c}\n`;
+    out += `🌊 ═══ ${label.toUpperCase()} ═══ ${cats[cat].length}\n`;
+    for (const c of cats[cat].sort()) out += `➤ ${prefix}${c.toUpperCase()}\n`;
     out += `\n`;
   }
-  out += `~ ${prefix}menu <cat>\n`;
-  out += `~ ${prefix}menustyle\n`;
-  out += `~ ${GROUP_LINK}`;
+  out += `➤ ${prefix}MENU <CAT>\n`;
+  out += `➤ ${prefix}MENUSTYLE\n`;
+  out += `➤ ${GROUP_LINK}`;
   return out;
 }
 
@@ -685,7 +693,7 @@ async function getTheme() {
   return { name, theme: THEMES[name] || THEMES.christmas };
 }
 
-/* ═══════════════ MENU COMMAND ═══════════════ */
+/* ═══════════════ COMMANDS ═══════════════ */
 module.exports = [
   {
     command: 'menu',
@@ -693,51 +701,56 @@ module.exports = [
     description: 'Show command menu',
     category: 'main',
     async run({ sock, from, sender, text, reply, config, plugins, msg }) {
-      const { theme } = await getTheme();
-      const prefix = config.prefix || '.';
-      const botName = config.botName || 'KLAUS XMD';
-      const ownerName = config.ownerName || 'Warrior Felix';
+      try {
+        const { theme } = await getTheme();
+        const prefix = config.prefix || '.';
+        const botName = config.botName || 'KLAUS XMD';
+        const ownerName = config.ownerName || 'Warrior Felix';
 
-      const cats = {};
-      for (const [n, p] of plugins) {
-        if (n === 'menu') continue;
-        const c = p.category || 'other';
-        (cats[c] = cats[c] || []).push(n);
-      }
-
-      if (text?.trim()) {
-        const cat = text.trim().toLowerCase();
-        const list = (cats[cat] || []).sort();
-        if (!list.length) {
-          return reply(`❌ Unknown category: *${cat}*\n\nAvailable: ${Object.keys(cats).sort().join(', ')}`);
+        const cats = {};
+        for (const [n, p] of plugins) {
+          if (n === 'menu') continue;
+          const c = p.category || 'other';
+          (cats[c] = cats[c] || []).push(n);
         }
-        const [emoji, label] = catInfo(cat);
-        let out = `${emoji} *${label}* (${list.length})\n\n`;
-        for (const c of list) {
-          const desc = plugins.get(c)?.description;
-          out += `▸ \`${prefix}${c}\``;
-          if (desc) out += `  ─  ${desc}`;
-          out += '\n';
+
+        if (text?.trim()) {
+          const cat = text.trim().toLowerCase();
+          const list = (cats[cat] || []).sort();
+          if (!list.length) {
+            return reply(`❌ UNKNOWN CATEGORY: ${cat.toUpperCase()}\n\nAVAILABLE: ${Object.keys(cats).sort().map(c => c.toUpperCase()).join(', ')}`);
+          }
+          const [emoji, label] = catInfo(cat);
+          let out = `➤ ${emoji} ═══ ${label.toUpperCase()} ═══ (${list.length})\n\n`;
+          for (const c of list) {
+            const desc = plugins.get(c)?.description;
+            out += `➤ ${prefix}${c.toUpperCase()}`;
+            if (desc) out += `  ─  ${desc.toUpperCase()}`;
+            out += '\n';
+          }
+          out += `\n➤ TAP BELOW TO JOIN OUR GROUP`;
+          return await send(sock, from, 'menu', out, true);
         }
-        out += `\n👇 Tap below to join our group.`;
-        return send(sock, from, 'menu', out, true);
+
+        const db = getDB();
+        const lb = getLeaderboard();
+        const myCmds = lb?.commands?.[sender] || 0;
+        const { time, day, date } = getTimeInfo();
+        const sorted = CAT_ORDER.filter((c) => cats[c])
+          .concat(Object.keys(cats).filter((c) => !CAT_ORDER.includes(c)));
+
+        const ctx = {
+          botName, ownerName, prefix, plugins, db, myCmds,
+          time, day, date, cats, sorted,
+          pushName: msg?.pushName || 'friend'
+        };
+
+        const caption = theme.render(ctx);
+        await send(sock, from, 'menu', caption, true);
+      } catch (e) {
+        console.error('[menu] error:', e.message, e.stack);
+        try { await reply(`❌ MENU ERROR: ${e.message.toUpperCase()}\n\nCOMMANDS: ${plugins.size}\nPREFIX: ${config.prefix}`); } catch {}
       }
-
-      const db = getDB();
-      const lb = getLeaderboard();
-      const myCmds = lb?.commands?.[sender] || 0;
-      const { time, day, date } = getTimeInfo();
-      const sorted = CAT_ORDER.filter((c) => cats[c])
-        .concat(Object.keys(cats).filter((c) => !CAT_ORDER.includes(c)));
-
-      const ctx = {
-        botName, ownerName, prefix, plugins, db, myCmds,
-        time, day, date, cats, sorted,
-        pushName: msg?.pushName || 'friend'
-      };
-
-      const caption = theme.render(ctx);
-      await send(sock, from, 'menu', caption, true);
     }
   },
 
@@ -748,24 +761,29 @@ module.exports = [
     category: 'owner',
     owner: true,
     async run({ reply, args, isOwner, config }) {
-      if (!isOwner) return reply('❌ Owner only.');
-      const p = config?.prefix || '.';
-      const pick = (args?.[0] || '').toLowerCase();
-      const { name } = await getTheme();
+      try {
+        if (!isOwner) return reply('❌ OWNER ONLY.');
+        const p = config?.prefix || '.';
+        const pick = (args?.[0] || '').toLowerCase();
+        const { name } = await getTheme();
 
-      if (!THEMES[pick]) {
-        let list = `🎨 *MENU STYLES*\n\n`;
-        Object.entries(THEMES).forEach(([k, t]) => {
-          const active = k === name ? ' ●' : '  ';
-          list += `${active} \`${k}\`  ─  ${t.label}\n`;
-        });
-        list += `\nCurrent: *${name}*\n`;
-        list += `Usage: \`${p}menustyle apple\``;
-        return reply(list);
+        if (!THEMES[pick]) {
+          let list = `🎨 ═══ MENU STYLES ═══\n\n`;
+          Object.entries(THEMES).forEach(([k, t]) => {
+            const active = k === name ? ' ●' : '  ';
+            list += `${active} ➤ ${k.toUpperCase()}  ─  ${t.label}\n`;
+          });
+          list += `\n➤ CURRENT: *${name.toUpperCase()}*\n`;
+          list += `➤ USAGE: ${p}menustyle apple`;
+          return reply(list);
+        }
+
+        await Promise.resolve(setBot({ menuTheme: pick }));
+        reply(`✅ MENU STYLE CHANGED TO *${THEMES[pick].label.toUpperCase()}*\n\nSEND ${p}MENU TO SEE IT.`);
+      } catch (e) {
+        console.error('[menustyle] error:', e.message);
+        reply(`❌ ERROR: ${e.message.toUpperCase()}`);
       }
-
-      await Promise.resolve(setBot({ menuTheme: pick }));
-      reply(`✅ Menu style changed to *${THEMES[pick].label}*.\n\nSend \`${p}menu\` to see it.`);
     }
   },
 
@@ -775,34 +793,39 @@ module.exports = [
     description: 'Bot status',
     category: 'main',
     async run({ sock, from, config, plugins, sender }) {
-      const db = getDB();
-      const lb = getLeaderboard();
-      const myCmds = lb?.commands?.[sender] || 0;
-      const { time, date } = getTimeInfo();
-      const botName = config.botName || 'KLAUS XMD';
+      try {
+        const db = getDB();
+        const lb = getLeaderboard();
+        const myCmds = lb?.commands?.[sender] || 0;
+        const { time, date } = getTimeInfo();
+        const botName = config.botName || 'KLAUS XMD';
 
-      const t =
+        const t =
 `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
-   ⭐ *${botName}* ⭐
-   🎁 Christmas Edition 🎁
+   ⭐ *${botName.toUpperCase()}* ⭐
+   🎁 CHRISTMAS EDITION 🎁
 🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
 
-🔔 *BOT STATUS*
-   ✅ State    · ONLINE
-   ⏱️ Uptime   · ${fmtUptime(Date.now() - db.stats.startedAt)}
-   🔌 Commands · ${plugins.size}
-   ⚙️ Prefix   · \`${config.prefix || '.'}\`
-   💾 Memory   · ${getMem()}
-   🖥️ Host     · ${process.env.DYNO || os.platform()}
-   🕒 Time     · ${time} · ${date}
+🔔 ═══ BOT STATUS ═══
+➤ STATE    ONLINE
+➤ UPTIME   ${fmtUptime(Date.now() - db.stats.startedAt).toUpperCase()}
+➤ COMMANDS ${plugins.size}
+➤ PREFIX   ${config.prefix || '.'}
+➤ MEMORY   ${getMem()}
+➤ HOST     ${(process.env.DYNO || os.platform()).toUpperCase()}
+➤ TIME     ${time} · ${date}
 
-🧦 *YOU*
-   🏅 Rank · ${userRank(myCmds)}
-   📈 Used · ${myCmds} commands
+🧦 ═══ YOU ═══
+➤ RANK  ${userRank(myCmds)}
+➤ USED  ${myCmds} COMMANDS
 
-🎅 _${botName} · ${config.ownerName || 'Warrior Felix'}_`;
+🎅 _${botName.toUpperCase()} · ${(config.ownerName || 'Warrior Felix').toUpperCase()}_`;
 
-      await send(sock, from, 'alive', t, true);
+        await send(sock, from, 'alive', t, true);
+      } catch (e) {
+        console.error('[alive] error:', e.message);
+        try { await sock.sendMessage(from, { text: `❌ ALIVE ERROR: ${e.message.toUpperCase()}` }); } catch {}
+      }
     }
   },
 
@@ -812,18 +835,22 @@ module.exports = [
     description: 'Ping',
     category: 'main',
     async run({ reply }) {
-      const start = Date.now();
-      await reply('🏓 Pinging...');
-      const ms = Date.now() - start;
-      const quality = ms < 100 ? 'EXCELLENT' : ms < 300 ? 'GOOD' : ms < 800 ? 'FAIR' : 'SLOW';
-      reply(
+      try {
+        const start = Date.now();
+        await reply('🏓 PINGING...');
+        const ms = Date.now() - start;
+        const quality = ms < 100 ? 'EXCELLENT' : ms < 300 ? 'GOOD' : ms < 800 ? 'FAIR' : 'SLOW';
+        reply(
 `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
    ⭐ PONG ⭐
 🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
 
-   ⚡ Speed   · ${ms}ms
-   📶 Quality · ${quality}`
-      );
+   ➤ SPEED   ${ms}MS
+   ➤ QUALITY ${quality}`
+        );
+      } catch (e) {
+        console.error('[ping] error:', e.message);
+      }
     }
   },
 
@@ -832,20 +859,25 @@ module.exports = [
     description: 'Uptime',
     category: 'main',
     async run({ sock, from, config }) {
-      const db = getDB();
-      const s = Math.floor((Date.now() - db.stats.startedAt) / 1000);
-      const t =
+      try {
+        const db = getDB();
+        const s = Math.floor((Date.now() - db.stats.startedAt) / 1000);
+        const t =
 `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
    ⏱️ UPTIME ⏱️
 🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
 
-   📅 Days    · ${Math.floor(s / 86400)}
-   🕐 Hours   · ${Math.floor((s % 86400) / 3600)}
-   ⏲️ Minutes · ${Math.floor((s % 3600) / 60)}
-   ⏳ Seconds · ${s % 60}
+   ➤ DAYS    ${Math.floor(s / 86400)}
+   ➤ HOURS   ${Math.floor((s % 86400) / 3600)}
+   ➤ MINUTES ${Math.floor((s % 3600) / 60)}
+   ➤ SECONDS ${s % 60}
 
-🎅 _${config.botName || 'KLAUS XMD'}_`;
-      await send(sock, from, 'alive', t, true);
+🎅 _${config.botName.toUpperCase()}_`;
+        await send(sock, from, 'alive', t, true);
+      } catch (e) {
+        console.error('[uptime] error:', e.message);
+        try { await sock.sendMessage(from, { text: `❌ UPTIME ERROR: ${e.message.toUpperCase()}` }); } catch {}
+      }
     }
   },
 
@@ -855,26 +887,40 @@ module.exports = [
     description: 'Repository',
     category: 'main',
     async run({ sock, from, config }) {
-      const p = config.prefix || '.';
-      const t =
+      try {
+        const p = config.prefix || '.';
+        const t =
 `🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
    🎁 REPOSITORY 🎁
 🎄━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🎄
 
-   🔗 ${config.repo || DEFAULT_REPO}
-   ⭐ ${p}star
-   🍴 ${p}fork
-   🐞 ${p}issues
+   ➤ LINK    ${config.repo || DEFAULT_REPO}
+   ➤ STAR    ${p}STAR
+   ➤ FORK    ${p}FORK
+   ➤ ISSUES  ${p}ISSUES
 
-🎅 _${config.ownerName || 'Warrior Felix'}_`;
-      await send(sock, from, 'repo', t, true);
+🎅 _${config.ownerName.toUpperCase()}_`;
+        await send(sock, from, 'repo', t, true);
+      } catch (e) {
+        console.error('[repo] error:', e.message);
+        try { await sock.sendMessage(from, { text: `❌ REPO ERROR: ${e.message.toUpperCase()}` }); } catch {}
+      }
     }
   },
 
   { command: 'star', category: 'main', description: 'Star repo',
-    async run({ reply, config }) { reply(`⭐ *STAR THE REPO*\n${config.repo || DEFAULT_REPO}/stargazers`); } },
+    async run({ reply, config }) {
+      try { reply(`⭐ ═══ STAR THE REPO ═══\n\n➤ ${config.repo || DEFAULT_REPO}/STARGAZERS`); } catch (e) { console.error(e.message); }
+    }
+  },
   { command: 'fork', category: 'main', description: 'Fork repo',
-    async run({ reply, config }) { reply(`🍴 *FORK THE REPO*\n${config.repo || DEFAULT_REPO}/fork`); } },
+    async run({ reply, config }) {
+      try { reply(`🍴 ═══ FORK THE REPO ═══\n\n➤ ${config.repo || DEFAULT_REPO}/FORK`); } catch (e) { console.error(e.message); }
+    }
+  },
   { command: 'issues', category: 'main', description: 'Report bugs',
-    async run({ reply, config }) { reply(`🐞 *REPORT AN ISSUE*\n${config.repo || DEFAULT_REPO}/issues/new`); } }
+    async run({ reply, config }) {
+      try { reply(`🐞 ═══ REPORT AN ISSUE ═══\n\n➤ ${config.repo || DEFAULT_REPO}/ISSUES/NEW`); } catch (e) { console.error(e.message); }
+    }
+  }
 ];
