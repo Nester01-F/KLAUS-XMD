@@ -20,7 +20,7 @@ function userRank(n) {
   return 'NEWBIE';
 }
 
-// Works whether getDB() is sync or async, and never throws.
+// Works whether getDB()  is sync or async, and never throws.
 async function getUptimeMs() {
   try {
     const db = await Promise.resolve(typeof getDB === 'function' ? getDB() : null);
