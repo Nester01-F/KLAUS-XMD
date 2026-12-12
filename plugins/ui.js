@@ -50,6 +50,13 @@ async function getMyCmds(sender) {
   }
 }
 
+const CAT_ICONS = {
+  main: '🏠', download: '📥', ai: '🤖', sticker: '🎨', stickers: '🎨', games: '🎮', fun: '🎉',
+  text: '🔤', tools: '🛠️', search: '🔎', media: '🎬', utility: '🧰', info: 'ℹ️', status: '📡',
+  leaderboard: '🏆', group: '👥', admin: '🛡️', settings: '⚙️', automation: '⚡', owner: '👑',
+  sports: '⚽', other: '📦'
+};
+
 const ramMB = () => (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
 
 // Sends an image with the text as caption. Falls back to plain text if the image fails.
@@ -91,31 +98,49 @@ module.exports = [
         const myCmds = await getMyCmds(sender);
         const uptime = fmtUptime(await getUptimeMs());
 
-        let txt = '';
-        txt += `┏━━━━━━━━━━━━━━━━━━━━━━━━┓\n`;
-        txt += `┃  ⚡ ${config.botName || 'KLAUS XMD'} ⚡\n`;
-        txt += `┗━━━━━━━━━━━━━━━━━━━━━━━━┛\n\n`;
-        txt += `➤ PREFIX   ${prefix}\n`;
-        txt += `➤ COMMANDS ${plugins.size}\n`;
-        txt += `➤ UPTIME   ${uptime}\n`;
-        txt += `➤ RAM      ${ramMB()} MB\n`;
-        txt += `➤ RANK     ${userRank(myCmds)}\n`;
-        txt += `➤ USED     ${myCmds} commands\n\n`;
-        txt += `═══════════════════════\n\n`;
+        // ---- CYBERPUNK MENU (every line bold) ----
+        const bot = (config.botName || 'KLAUS XMD').toUpperCase();
+        const owner = (config.ownerName || 'Warrior Felix').toUpperCase();
+        const B = (t) => `*${t}*`;
+        const lines = [];
+        const add = (t = '') => lines.push(t === '' ? '' : B(t));
 
-        const order = ['main', 'download', 'ai', 'sticker', 'stickers', 'games', 'fun', 'text', 'tools', 'search', 'media', 'utility', 'info', 'status', 'leaderboard', 'group', 'admin', 'settings', 'automation', 'owner', 'sports', 'other'];
+        add('◢■■■■■■■■■■■■■■■■■■■■■■■◣');
+        add(`⌬ ${bot} // ONLINE ⌬`);
+        add('◥■■■■■■■■■■■■■■■■■■■■■■■◤');
+        add();
+        add('▛▀▀ [ SYSTEM.STATUS ] ▀▀▜');
+        add(`▌▸ PREFIX  :: ${prefix}`);
+        add(`▌▸ MODULES :: ${plugins.size}`);
+        add(`▌▸ UPTIME  :: ${uptime.toUpperCase()}`);
+        add(`▌▸ MEMORY  :: ${ramMB()} MB`);
+        add(`▌▸ ACCESS  :: ${userRank(myCmds)}`);
+        add(`▌▸ EXEC    :: ${myCmds} CMDS`);
+        add('▙▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▟');
+        add();
+        add('▓▒░░▒▓▓▒░░▒▓▓▒░░▒▓▓▒░░▒▓');
+        add();
+
+        const order = ['main','download','ai','sticker','stickers','games','fun','text','tools','search','media','utility','info','status','leaderboard','group','admin','settings','automation','owner','sports','other'];
         const sorted = order.filter(c => cats[c]).concat(Object.keys(cats).filter(c => !order.includes(c)));
 
         for (const cat of sorted) {
           const list = cats[cat].sort();
-          txt += `═══ ${cat.toUpperCase()} ═══ (${list.length})\n`;
-          txt += `➤ ` + list.map(c => `${prefix}${c}`).join(' • ') + `\n\n`;
+          add(`◤ ${CAT_ICONS[cat] || '📁'} ${cat.toUpperCase()} ◥ [${list.length}]`);
+          for (const c of list) add(`▌▸ ${prefix}${c.toUpperCase()}`);
+          add('▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀');
+          add();
         }
 
-        txt += `═══════════════════════\n`;
-        txt += `➤ ${prefix}menustyle — change theme\n`;
-        txt += `➤ ${GROUP_LINK}\n`;
-        txt += `\n⚡ ${config.botName || 'KLAUS XMD'} · ${config.ownerName || 'Warrior Felix'}`;
+        add('▓▒░░▒▓▓▒░░▒▓▓▒░░▒▓▓▒░░▒▓');
+        add(`▸ ${prefix}MENUSTYLE :: CHANGE THEME`);
+        add('▸ JOIN THE NETWORK ▾');
+        lines.push(GROUP_LINK); // kept plain so the link stays tappable
+        add();
+        add(`⌬ ${bot} // ${owner} ⌬`);
+        add('[ END OF TRANSMISSION ]');
+
+        const txt = lines.join('\n');
 
         await sendWithImage({ sock, from, msg, reply, url: config.images?.menu || config.images?.alive, caption: txt, log, single: true });
         log.info('[menu] sent OK');
