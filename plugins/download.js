@@ -115,6 +115,32 @@ function sniffAudioMime(buf) {
   return 'audio/mp4';
 }
 
+/* ── Song helpers: send as a playable audio AND as a downloadable file ── */
+const audioExt = (mime) => (/mpeg/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : 'm4a');
+
+const safeFileName = (t = '') =>
+  String(t).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'song';
+
+async function sendSong(sock, from, buf, title, msg) {
+  const mime = sniffAudioMime(buf);
+  const fileName = `${safeFileName(title)}.${audioExt(mime)}`;
+
+  // 1) playable audio message
+  await sock.sendMessage(from, { audio: buf, mimetype: mime, fileName }, { quoted: msg });
+
+  // 2) the same song as a file (document) the person can save
+  try {
+    await sock.sendMessage(from, {
+      document: buf,
+      mimetype: mime.split(';')[0],
+      fileName,
+      caption: `📁 ${safeFileName(title)}\n\n> KLAUS XMD`
+    }, { quoted: msg });
+  } catch (e) {
+    logger.warn(`[song-file] could not send file version: ${e.message}`);
+  }
+}
+
 /* ── yt-dlp setup ───────────────────────────────────────────── */
 const BIN_DIR = path.join(__dirname, '..', 'bin');
 
@@ -499,11 +525,11 @@ module.exports = [
     }
   },
 
-  /* 🎵 PLAY */
+  /* 🎵 PLAY — sends the song as audio AND as a file */
   {
     command: 'play',
     aliases: ['ytmp3', 'song', 'audio'],
-    description: 'YouTube audio downloader',
+    description: 'YouTube audio downloader (audio + file)',
     category: 'download',
     async run({ reply, text, sock, from, msg }) {
       if (!text) return reply('🎵 Example: .play faded');
@@ -530,11 +556,7 @@ module.exports = [
         if (source === 'soundcloud') {
           await reply('ℹ️ YouTube blocked this server, using SoundCloud version.');
         }
-        await sock.sendMessage(from, {
-          audio: buf,
-          mimetype: sniffAudioMime(buf),
-          fileName: `${info.title}.mp3`
-        }, { quoted: msg });
+        await sendSong(sock, from, buf, info.title, msg);
       } catch (e) {
         console.error('[play]', e.message);
         reply(failText(e));
@@ -592,11 +614,11 @@ module.exports = [
     }
   },
 
-  /* 🎧 SPOTIFY */
+  /* 🎧 SPOTIFY — also audio AND file */
   {
     command: 'spotify',
     aliases: ['sp'],
-    description: 'Download Spotify track',
+    description: 'Download Spotify track (audio + file)',
     category: 'download',
     async run({ reply, text, sock, from, msg }) {
       if (!text?.includes('spotify.com')) return reply('🎧 Send a Spotify link.');
@@ -607,11 +629,7 @@ module.exports = [
         const title = r.title || 'Spotify Track';
         await trySendImage(sock, from, r.thumb,
           `🎧 *${title}*${r.artist ? `\n👤 ${r.artist}` : ''}`, msg);
-        await sock.sendMessage(from, {
-          audio: r.buf,
-          mimetype: sniffAudioMime(r.buf),
-          fileName: `${title}.mp3`
-        }, { quoted: msg });
+        await sendSong(sock, from, r.buf, r.artist ? `${r.artist} - ${title}` : title, msg);
       } catch (e) {
         console.error('[spotify]', e.message);
         reply(failText(e));
